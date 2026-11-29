@@ -50,6 +50,47 @@ mod page;
 mod panics;
 mod platform;
 
+/// A shortcut written the Mac way (`cmd-t`) in the terms of the platform it
+/// runs on: Command is the Control key everywhere else, as browsers have it
+/// there. Anything that is not a Command shortcut is returned as it is.
+pub fn native_keystroke(keys: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(target_os = "macos") {
+        return keys.into();
+    }
+    let mut rest = keys;
+    let mut native = String::with_capacity(keys.len());
+    let mut changed = false;
+    while let Some((modifier, after)) = rest.split_once('-') {
+        if after.is_empty() {
+            break;
+        }
+        match modifier {
+            "cmd" | "super" | "win" => {
+                native.push_str("ctrl-");
+                changed = true;
+            }
+            "shift" | "alt" | "ctrl" | "control" | "fn" | "function" | "secondary" => {
+                native.push_str(modifier);
+                native.push('-');
+            }
+            _ => break,
+        }
+        rest = after;
+    }
+    if !changed {
+        return keys.into();
+    }
+    native.push_str(rest);
+    native.into()
+}
+
+/// [`gpui::Keystroke::parse`] of [`native_keystroke`].
+pub fn parse_keystroke(
+    keys: &str,
+) -> std::result::Result<gpui::Keystroke, gpui::InvalidKeystrokeError> {
+    gpui::Keystroke::parse(&native_keystroke(keys))
+}
+
 pub use options::{CookieSpec, Engine, RuntimeOptions, SameSite, WebviewOptions};
 pub use page::{
     is_at_host, is_browser_url, quarantine_value, unique_download_path, without_bidi_controls,
@@ -334,5 +375,23 @@ mod tests {
             trusted_payload(line, host, "https://evil.example/", Some(host)),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod keystroke_tests {
+    use super::native_keystroke;
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn command_is_control_off_the_mac() {
+        assert_eq!(native_keystroke("cmd-t"), "ctrl-t");
+        assert_eq!(native_keystroke("shift-cmd-t"), "shift-ctrl-t");
+        assert_eq!(native_keystroke("cmd-alt-left"), "ctrl-alt-left");
+        assert_eq!(native_keystroke("cmd--"), "ctrl--");
+        assert_eq!(native_keystroke("cmd-["), "ctrl-[");
+        assert_eq!(native_keystroke("alt-left"), "alt-left");
+        assert_eq!(native_keystroke("-"), "-");
+        assert_eq!(native_keystroke("ctrl-n"), "ctrl-n");
     }
 }

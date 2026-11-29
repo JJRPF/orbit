@@ -234,9 +234,90 @@ fn native_key_code(key: &str, _windows_key_code: i32) -> i32 {
     }
 }
 
+/// The X11 keycode of a key on a PC keyboard (the evdev code plus 8), which
+/// is what Chromium turns into `KeyboardEvent.code`. A key not in the table
+/// gets its virtual key code, as on Windows.
 #[cfg(not(target_os = "macos"))]
-fn native_key_code(_key: &str, windows_key_code: i32) -> i32 {
-    windows_key_code
+fn native_key_code(key: &str, windows_key_code: i32) -> i32 {
+    const KEYS: &[(&str, i32)] = &[
+        ("escape", 9),
+        ("1", 10),
+        ("2", 11),
+        ("3", 12),
+        ("4", 13),
+        ("5", 14),
+        ("6", 15),
+        ("7", 16),
+        ("8", 17),
+        ("9", 18),
+        ("0", 19),
+        ("-", 20),
+        ("=", 21),
+        ("backspace", 22),
+        ("tab", 23),
+        ("q", 24),
+        ("w", 25),
+        ("e", 26),
+        ("r", 27),
+        ("t", 28),
+        ("y", 29),
+        ("u", 30),
+        ("i", 31),
+        ("o", 32),
+        ("p", 33),
+        ("[", 34),
+        ("]", 35),
+        ("enter", 36),
+        ("a", 38),
+        ("s", 39),
+        ("d", 40),
+        ("f", 41),
+        ("g", 42),
+        ("h", 43),
+        ("j", 44),
+        ("k", 45),
+        ("l", 46),
+        (";", 47),
+        ("'", 48),
+        ("`", 49),
+        ("\\", 51),
+        ("z", 52),
+        ("x", 53),
+        ("c", 54),
+        ("v", 55),
+        ("b", 56),
+        ("n", 57),
+        ("m", 58),
+        (",", 59),
+        (".", 60),
+        ("/", 61),
+        ("space", 65),
+        ("f1", 67),
+        ("f2", 68),
+        ("f3", 69),
+        ("f4", 70),
+        ("f5", 71),
+        ("f6", 72),
+        ("f7", 73),
+        ("f8", 74),
+        ("f9", 75),
+        ("f10", 76),
+        ("f11", 95),
+        ("f12", 96),
+        ("home", 110),
+        ("up", 111),
+        ("pageup", 112),
+        ("left", 113),
+        ("right", 114),
+        ("end", 115),
+        ("down", 116),
+        ("pagedown", 117),
+        ("insert", 118),
+        ("delete", 119),
+    ];
+    KEYS.iter()
+        .find(|(name, _)| *name == key)
+        .map_or(windows_key_code, |(_, code)| *code)
 }
 
 /// gpui key name to Windows virtual key code.
