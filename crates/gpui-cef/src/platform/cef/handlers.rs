@@ -10,11 +10,33 @@
 use std::rc::Rc;
 
 use cef::{rc::Rc as _, *};
+#[cfg(target_os = "macos")]
 use core_foundation::base::TCFType;
+#[cfg(target_os = "macos")]
 use core_video::pixel_buffer::CVPixelBuffer;
 use gpui::{px, size, Bounds, CursorStyle, RenderImage};
 
 use super::shared::{Frame as SharedFrame, Shared};
+
+/// CEF's own handle for a cursor, and for the system's event behind a key.
+/// What the bindings say differs by platform, and neither is used.
+#[cfg(target_os = "macos")]
+type CursorHandle = *mut u8;
+#[cfg(target_os = "linux")]
+type CursorHandle = u64;
+
+#[cfg(target_os = "macos")]
+macro_rules! os_event {
+    () => {
+        *mut u8
+    };
+}
+#[cfg(target_os = "linux")]
+macro_rules! os_event {
+    () => {
+        Option<&mut cef::sys::XEvent>
+    };
+}
 
 /// Settings carried by `cef::App`.
 #[derive(Clone)]
@@ -253,51 +275,56 @@ wrap_render_handler! {
             _dirty_rects: Option<&[Rect]>,
             info: Option<&AcceleratedPaintInfo>,
         ) {
-            let Some(info) = info else { return };
-            if info.shared_texture_io_surface.is_null() {
-                return;
-            }
-
-            // The IOSurface CEF hands over is only guaranteed for the duration of
-            // the call, and CEF recycles it from a small pool, so it is copied
-            // into one of ours before returning (see `copy`). Holding CEF's own
-            // surface instead drains that pool, and CEF stops painting.
-            //
-            // core-video's CVPixelBuffer::from_io_surface takes the io-surface
-            // crate's type, so the deprecation warning is tolerated right here
-            // (there is no path through objc2-io-surface).
-            #[allow(deprecated)]
-            let surface = unsafe {
-                io_surface::IOSurface::wrap_under_get_rule(
-                    info.shared_texture_io_surface as io_surface::IOSurfaceRef,
-                )
-            };
-
-            log::debug!(
-                target: "perf",
-                "on_accelerated_paint {}x{}",
-                info.extra.coded_size.width,
-                info.extra.coded_size.height
-            );
-            let copied = CVPixelBuffer::from_io_surface(&surface, None)
-                .map_err(|status| format!("CVPixelBufferCreateWithIOSurface failed: {status}"))
-                .and_then(|source| self.state.shared.copy_accelerated_frame(&source));
-            match copied {
-                Ok(buffer) => {
-                    if type_ != PaintElementType::POPUP {
-                        self.state
-                            .shared
-                            .frame_arrived(buffer.get_width(), buffer.get_height());
-                    }
-                    let frame = SharedFrame::Accelerated(buffer);
-                    if type_ == PaintElementType::POPUP {
-                        self.state.shared.put_popup_frame(frame);
-                    } else {
-                        self.state.shared.put_frame(frame);
-                    }
+            #[cfg(target_os = "macos")]
+            {
+                let Some(info) = info else { return };
+                if info.shared_texture_io_surface.is_null() {
+                    return;
                 }
-                Err(error) => log::error!("dropping an accelerated frame: {error}"),
+
+                // The IOSurface CEF hands over is only guaranteed for the duration of
+                // the call, and CEF recycles it from a small pool, so it is copied
+                // into one of ours before returning (see `copy`). Holding CEF's own
+                // surface instead drains that pool, and CEF stops painting.
+                //
+                // core-video's CVPixelBuffer::from_io_surface takes the io-surface
+                // crate's type, so the deprecation warning is tolerated right here
+                // (there is no path through objc2-io-surface).
+                #[allow(deprecated)]
+                let surface = unsafe {
+                    io_surface::IOSurface::wrap_under_get_rule(
+                        info.shared_texture_io_surface as io_surface::IOSurfaceRef,
+                    )
+                };
+
+                log::debug!(
+                    target: "perf",
+                    "on_accelerated_paint {}x{}",
+                    info.extra.coded_size.width,
+                    info.extra.coded_size.height
+                );
+                let copied = CVPixelBuffer::from_io_surface(&surface, None)
+                    .map_err(|status| format!("CVPixelBufferCreateWithIOSurface failed: {status}"))
+                    .and_then(|source| self.state.shared.copy_accelerated_frame(&source));
+                match copied {
+                    Ok(buffer) => {
+                        if type_ != PaintElementType::POPUP {
+                            self.state
+                                .shared
+                                .frame_arrived(buffer.get_width(), buffer.get_height());
+                        }
+                        let frame = SharedFrame::Accelerated(buffer);
+                        if type_ == PaintElementType::POPUP {
+                            self.state.shared.put_popup_frame(frame);
+                        } else {
+                            self.state.shared.put_frame(frame);
+                        }
+                    }
+                    Err(error) => log::error!("dropping an accelerated frame: {error}"),
+                }
             }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (type_, info);
         }
 
         /// The CPU path, for when shared textures are unavailable. Copies BGRA
@@ -334,6 +361,10 @@ wrap_render_handler! {
                     .set_backdrop(u32::from_be_bytes([0, r, g, b]));
             }
 
+            if type_ != PaintElementType::POPUP {
+                dump_frame(&pixels, width as u32, height as u32);
+            }
+
             // gpui's textures expect BGRA, which is exactly what CEF produces.
             let Some(image) = image::ImageBuffer::from_raw(width as u32, height as u32, pixels)
             else {
@@ -348,6 +379,44 @@ wrap_render_handler! {
                 self.state.shared.put_frame(frame);
             }
         }
+    }
+}
+
+/// `GPUI_CEF_DUMP_FRAMES=<folder>`: writes the page's latest frame to
+/// `<folder>/page.png`, at most once a second, so a page can be looked at with
+/// no screen to show it on. Development switches only.
+fn dump_frame(bgra: &[u8], width: u32, height: u32) {
+    use std::{
+        cell::Cell,
+        time::{Duration, Instant},
+    };
+
+    thread_local! {
+        static LAST: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+    if !super::dev_switch("GPUI_CEF_DUMP_FRAMES") {
+        return;
+    }
+    let Some(folder) = std::env::var_os("GPUI_CEF_DUMP_FRAMES") else {
+        return;
+    };
+    if LAST
+        .get()
+        .is_some_and(|last| last.elapsed() < Duration::from_secs(1))
+    {
+        return;
+    }
+    LAST.set(Some(Instant::now()));
+    let rgba: Vec<u8> = bgra
+        .chunks_exact(4)
+        .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], 255])
+        .collect();
+    let Some(image) = image::RgbaImage::from_raw(width, height, rgba) else {
+        return;
+    };
+    let path = std::path::Path::new(&folder).join("page.png");
+    if let Err(error) = image.save(&path) {
+        log::warn!("could not dump a frame to {}: {error}", path.display());
     }
 }
 
@@ -552,7 +621,7 @@ wrap_display_handler! {
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
-            _cursor: *mut u8,
+            _cursor: CursorHandle,
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> ::std::os::raw::c_int {
@@ -701,7 +770,7 @@ wrap_keyboard_handler! {
             &self,
             browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: *mut u8,
+            _os_event: os_event!(),
             _is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
             let Some(event) = event else { return 0 };
@@ -874,7 +943,12 @@ wrap_life_span_handler! {
                 return 1;
             };
             let popup = super::PopupSeed::prepare(&self.shared, popup_id, url, disposition, size);
-            window_info.parent_view = parent.cast();
+            #[cfg(target_os = "macos")]
+            {
+                window_info.parent_view = parent.cast();
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = parent;
             window_info.runtime_style = cef::RuntimeStyle::ALLOY;
             window_info.bounds = cef::Rect {
                 x: 0,

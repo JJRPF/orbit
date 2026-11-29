@@ -883,6 +883,7 @@ wrap_download_handler! {
             if state == DownloadState::Failed {
                 log::warn!("download {id} failed: {:?}", item.interrupt_reason());
             }
+            #[cfg(target_os = "macos")]
             if state == DownloadState::Complete {
                 ensure_quarantined(Path::new(&text(&item.full_path())));
             }
@@ -960,6 +961,7 @@ wrap_pdf_print_callback! {
 /// checks it with Gatekeeper the first time it is opened. Chromium's own
 /// download code is expected to set it, with more detail, and that one is
 /// left alone: this only covers a file that arrived without any.
+#[cfg(target_os = "macos")]
 fn ensure_quarantined(path: &Path) {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
 

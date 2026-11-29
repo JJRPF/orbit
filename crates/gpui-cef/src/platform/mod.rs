@@ -1,6 +1,6 @@
 //! Backend selection. `init` / `Runtime` / `Webview` are swapped per platform.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "cef/mod.rs"]
 mod imp;
 
@@ -8,24 +8,24 @@ mod imp;
 #[path = "wry/mod.rs"]
 mod imp;
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 #[path = "unsupported.rs"]
 mod imp;
 
 pub use imp::{init, EphemeralStore, Runtime, Webview};
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use imp::devtools_pipe as devtools;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub use imp::profile_ready;
 
 /// Whether sign-ins can be saved: the CEF in use is one built with the patches
 /// in `patches/cef`, and [`Webview::password_prompt`] can have something to
 /// say. Known once [`Runtime::start`] has returned.
 pub fn saves_passwords() -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     return imp::passwords::connected();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     false
 }
 
@@ -34,31 +34,31 @@ pub fn saves_passwords() -> bool {
 /// for, which the framework in the bundle has to match to load at all. `None`
 /// where the backend is not Chromium.
 pub fn engine_version() -> Option<(&'static str, &'static str)> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     return std::ffi::CStr::from_bytes_until_nul(cef::sys::CEF_VERSION)
         .ok()
         .and_then(|version| version.to_str().ok())
         .and_then(split_cef_version);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     None
 }
 
 /// `156.0.31+ge603d97+chromium-156.0.8078.100`, CEF's way of writing both, as
 /// `("156.0.31+ge603d97", "156.0.8078.100")`.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 fn split_cef_version(version: &str) -> Option<(&str, &str)> {
     let (cef, chromium) = version.split_once("+chromium-")?;
     (!cef.is_empty() && !chromium.is_empty()).then_some((cef, chromium))
 }
 
 /// Only the CEF backend has profiles, so there is nothing to wait for.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn profile_ready(_path: &std::path::Path) -> bool {
     true
 }
 
 /// Extensions are a Chromium feature, and only the CEF backend has Chromium.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub mod devtools {
     use std::path::{Path, PathBuf};
 

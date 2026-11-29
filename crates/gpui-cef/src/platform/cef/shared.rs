@@ -11,7 +11,11 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(not(target_os = "macos"))]
+pub(crate) use super::stubs::PixelBuffer;
 use cef::{Browser, BrowserHost, ImplBrowser};
+#[cfg(target_os = "macos")]
+pub(crate) use core_video::pixel_buffer::CVPixelBuffer as PixelBuffer;
 use gpui::{px, size, Bounds, CursorStyle, Pixels, RenderImage, Size};
 
 thread_local! {
@@ -45,7 +49,7 @@ pub(crate) fn typed_into_a_page() {
 /// The most recent frame handed over by CEF.
 pub(crate) enum Frame {
     /// From `on_accelerated_paint`: a GPU texture referenced in place.
-    Accelerated(core_video::pixel_buffer::CVPixelBuffer),
+    Accelerated(PixelBuffer),
     /// From `on_paint`: BGRA pixels copied on the CPU.
     Cpu(Arc<RenderImage>),
 }
@@ -758,8 +762,8 @@ impl Shared {
     /// callback returns. See [`super::copy`].
     pub(crate) fn copy_accelerated_frame(
         &self,
-        source: &core_video::pixel_buffer::CVPixelBuffer,
-    ) -> Result<core_video::pixel_buffer::CVPixelBuffer, String> {
+        source: &PixelBuffer,
+    ) -> Result<PixelBuffer, String> {
         let mut copier = self.copier.borrow_mut();
         let copier = match copier.as_mut() {
             Some(copier) => copier,
