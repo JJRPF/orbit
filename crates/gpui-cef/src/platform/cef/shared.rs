@@ -106,6 +106,8 @@ pub(crate) struct Shared {
     scale_factor: Cell<f32>,
     /// The scale factor CEF last asked for, through `screen_info`.
     scale_asked: Cell<f32>,
+    /// The first layout has told the scale: it is not news.
+    scale_known: Cell<bool>,
     /// The latest frame of the page itself.
     view: FrameSlot,
     /// The latest frame of the popup layer, and where to draw it.
@@ -217,6 +219,7 @@ impl Shared {
             reported_size: Cell::new(size(px(800.), px(600.))),
             scale_factor: Cell::new(1.),
             scale_asked: Cell::new(1.),
+            scale_known: Cell::new(false),
             view: FrameSlot::default(),
             popup: FrameSlot::default(),
             popup_visible: Cell::new(false),
@@ -405,6 +408,11 @@ impl Shared {
             return;
         }
         self.bounds.set(bounds);
+        // The scale the window has from the start is what pages are zoomed
+        // for: only a change after that is news to them.
+        if !self.scale_known.replace(true) {
+            self.scale_asked.set(scale_factor);
+        }
 
         let new_size = size(
             px(f32::from(bounds.size.width).max(1.)),

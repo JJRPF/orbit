@@ -638,6 +638,7 @@ pub fn tame_overlays() {
         let _ = std::process::Command::new("hyprctl")
             .args(["eval", &rule])
             .output();
+        keep_pointer_through_panels();
     }
 }
 
@@ -653,4 +654,116 @@ pub fn tiling() -> bool {
         ]
         .into_iter()
         .any(|name| std::env::var_os(name).is_some())
+}
+
+/// Hyprland moves the pointer to the middle of the window that gets the focus
+/// back when a panel closes, so a click outside the panel sends the pointer
+/// away from where it was clicked. Watches for panels opening and closing,
+/// and puts the pointer back. A thread for the life of the app.
+#[cfg(target_os = "linux")]
+fn keep_pointer_through_panels() {
+    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+    use std::os::unix::net::UnixStream;
+    use std::time::{Duration, Instant};
+
+    let (Some(runtime), Ok(signature)) = (
+        std::env::var_os("XDG_RUNTIME_DIR"),
+        std::env::var("HYPRLAND_INSTANCE_SIGNATURE"),
+    ) else {
+        return;
+    };
+    let dir = std::path::Path::new(&runtime).join("hypr").join(signature);
+    let cursor = {
+        let command = dir.join(".socket.sock");
+        move || -> Option<(i64, i64)> {
+            let mut stream = UnixStream::connect(&command).ok()?;
+            stream.write_all(b"j/cursorpos").ok()?;
+            let mut reply = String::new();
+            stream.read_to_string(&mut reply).ok()?;
+            let number = |key: &str| -> Option<i64> {
+                let rest = reply.split(&format!("\"{key}\":")).nth(1)?.trim_start();
+                let end = rest
+                    .find(|c: char| !(c.is_ascii_digit() || c == '-'))
+                    .unwrap_or(rest.len());
+                rest[..end].parse().ok()
+            };
+            Some((number("x")?, number("y")?))
+        }
+    };
+    let events = dir.join(".socket2.sock");
+    std::thread::spawn(move || {
+        let Ok(stream) = UnixStream::connect(&events) else {
+            return;
+        };
+        let mut open: Vec<String> = Vec::new();
+        // Where the pointer was, and since when it has been there.
+        let mut rest = cursor().map(|at| (at, Instant::now()));
+        let mut last_moved: Option<((i64, i64), Instant)> = rest;
+        stream
+            .set_read_timeout(Some(Duration::from_millis(40)))
+            .ok();
+        let mut lines = BufReader::new(stream);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let read = lines.read_line(&mut line);
+            let hear = matches!(read, Ok(n) if n > 0);
+            if matches!(read, Ok(0)) {
+                return;
+            }
+            if !open.is_empty() {
+                // Sampled while a panel is up, to know where it was.
+                if let Some(now) = cursor() {
+                    if last_moved.map(|(at, _)| at) != Some(now) {
+                        rest = last_moved;
+                        last_moved = Some((now, Instant::now()));
+                    }
+                }
+            }
+            if !hear {
+                continue;
+            }
+            let event = line.trim_end();
+            if let Some(args) = event.strip_prefix("openwindow>>") {
+                let mut parts = args.splitn(4, ',');
+                let (address, class) = (parts.next(), parts.nth(1));
+                if let (Some(address), Some(class)) = (address, class) {
+                    if class == OVERLAY_APP_ID {
+                        if open.is_empty() {
+                            last_moved = cursor().map(|at| (at, Instant::now()));
+                            rest = last_moved;
+                        }
+                        open.push(address.to_string());
+                    }
+                }
+            } else if let Some(address) = event.strip_prefix("closewindow>>") {
+                if let Some(at) = open.iter().position(|a| a == address) {
+                    open.remove(at);
+                    // The pointer where it was before it jumped: the last
+                    // place it rested for a moment.
+                    let before = match (last_moved, rest) {
+                        (Some((now, since)), Some((was, _)))
+                            if since.elapsed() < Duration::from_millis(150) =>
+                        {
+                            let _ = now;
+                            Some(was)
+                        }
+                        (Some((now, _)), _) => Some(now),
+                        _ => None,
+                    };
+                    std::thread::sleep(Duration::from_millis(60));
+                    if let (Some((x, y)), Some(now)) = (before, cursor()) {
+                        if (now.0 - x).abs() > 3 || (now.1 - y).abs() > 3 {
+                            let _ = std::process::Command::new("hyprctl")
+                                .args([
+                                    "dispatch",
+                                    &format!("hl.dsp.cursor.move({{ x = {x}, y = {y} }})"),
+                                ])
+                                .output();
+                        }
+                    }
+                }
+            }
+        }
+    });
 }

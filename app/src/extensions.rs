@@ -238,7 +238,7 @@ fn root() -> Option<PathBuf> {
 
 /// What the pages' `{{…}}` placeholders stand for: the browser's name, so it
 /// is spelled out only in `brand.rs`, and what the About page shows.
-fn placeholders() -> [(&'static str, String); 17] {
+fn placeholders() -> [(&'static str, String); 18] {
     let (cef, chromium) = gpui_cef::engine_version().unwrap_or(("unknown", "unknown"));
     [
         ("{{name}}", crate::brand::NAME.into()),
@@ -262,6 +262,8 @@ fn placeholders() -> [(&'static str, String); 17] {
         ),
         // On what only a Mac has.
         ("{{mac_only}}", platform("", "hidden")),
+        // And on what the Mac does without.
+        ("{{linux_only}}", platform("hidden", "")),
         ("{{os}}", platform("macOS", "Linux")),
         // The key shortcuts start with.
         ("{{mod}}", platform("⌘", "Ctrl+")),
