@@ -18,9 +18,10 @@ the binaries find `libcef.so` through an `$ORIGIN` rpath.
 
 - **Pages are always off-screen.** CEF paints BGRA frames and gpui draws them
   as an image. There are no native views, no IOSurface sharing and no WebKit
-  fallback. Chromium paints at one pixel per DIP whatever scale it is told, so
-  on a HiDPI screen the page is stretched and a little soft
-  (`Shared::paint_scale`).
+  fallback. Chromium paints at one pixel per view pixel whatever scale it is
+  told, so on a HiDPI screen the view is made as big as the window is in
+  device pixels, and the page is zoomed to match (`Shared::view_scale`,
+  `zoom_base`). Mouse and popup positions are scaled the same way.
 - **Shortcuts.** Command is Control: `cmd-` in a keymap becomes `ctrl-`
   (`gpui_cef::native_keystroke`). Word movement in text fields is Ctrl-arrows.
 - **Folders** follow XDG: the profile is `$XDG_DATA_HOME/orbit-browser`
@@ -35,5 +36,4 @@ the binaries find `libcef.so` through an `$ORIGIN` rpath.
 Passwords (stock CEF has no password manager hooks), keychain, default browser,
 login item, updates, crash reports and the notification/screen-capture
 integrations are the macOS ones or stubs. Key events use X11 key codes for the
-common keys and fall back to the Windows virtual key code for the rest. The
-page is not yet HiDPI-sharp.
+common keys and fall back to the Windows virtual key code for the rest.
