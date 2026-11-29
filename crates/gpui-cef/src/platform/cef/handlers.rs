@@ -210,8 +210,9 @@ wrap_render_handler! {
             // CEF does not accept a zero-sized view.
             rect.x = 0;
             rect.y = 0;
-            rect.width = (f32::from(size.width).round() as i32).max(1);
-            rect.height = (f32::from(size.height).round() as i32).max(1);
+            let scale = self.state.shared.view_scale();
+            rect.width = ((f32::from(size.width).round() * scale) as i32).max(1);
+            rect.height = ((f32::from(size.height).round() * scale) as i32).max(1);
             log::trace!(target: "perf", "view_rect {}x{}", rect.width, rect.height);
         }
 
@@ -232,8 +233,11 @@ wrap_render_handler! {
                 let rect = Rect {
                     x: 0,
                     y: 0,
-                    width: (f32::from(size.width).round() as i32).max(1),
-                    height: (f32::from(size.height).round() as i32).max(1),
+                    width: ((f32::from(size.width).round() * self.state.shared.view_scale()) as i32)
+                        .max(1),
+                    height: ((f32::from(size.height).round() * self.state.shared.view_scale())
+                        as i32)
+                        .max(1),
                 };
                 screen_info.depth = 24;
                 screen_info.depth_per_component = 8;
@@ -277,9 +281,10 @@ wrap_render_handler! {
         /// Where the popup goes, in the webview's own coordinate space.
         fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
             let Some(rect) = rect else { return };
+            let scale = self.state.shared.view_scale();
             self.state.shared.set_popup_rect(Bounds {
-                origin: gpui::point(px(rect.x as f32), px(rect.y as f32)),
-                size: size(px(rect.width as f32), px(rect.height as f32)),
+                origin: gpui::point(px(rect.x as f32 / scale), px(rect.y as f32 / scale)),
+                size: size(px(rect.width as f32 / scale), px(rect.height as f32 / scale)),
             });
         }
 
@@ -704,13 +709,25 @@ wrap_load_handler! {
         /// tab has left behind: a main-frame load asks before it commits.
         fn on_load_start(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut cef::Frame>,
             _transition_type: TransitionType,
         ) {
             let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else {
                 return;
             };
+            // A site never zoomed has Chromium's own level, 0, which is too
+            // small for a view made of device pixels.
+            #[cfg(not(target_os = "macos"))]
+            if let Some(host) = browser.and_then(|browser| browser.host()) {
+                use cef::ImplBrowserHost as _;
+                let base = super::zoom_base(self.state.shared.view_scale());
+                if base != 0. && host.zoom_level() == 0. {
+                    host.set_zoom_level(base);
+                }
+            }
+            #[cfg(target_os = "macos")]
+            let _ = browser;
             self.state.page.cancel_sign_ins();
             // A new page's first document is in. A web page says when it has
             // painted, and is waited for that long at most; any other has no

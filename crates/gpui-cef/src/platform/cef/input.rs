@@ -49,11 +49,12 @@ pub(crate) fn with_pressed_button(flags: u32, button: Option<MouseButton>) -> u3
 pub(crate) fn mouse_event(
     position: Point<Pixels>,
     bounds: Bounds<Pixels>,
+    view_scale: f32,
     modifier_flags: u32,
 ) -> MouseEvent {
     MouseEvent {
-        x: f32::from(position.x - bounds.origin.x).round() as i32,
-        y: f32::from(position.y - bounds.origin.y).round() as i32,
+        x: (f32::from(position.x - bounds.origin.x) * view_scale).round() as i32,
+        y: (f32::from(position.y - bounds.origin.y) * view_scale).round() as i32,
         modifiers: modifier_flags,
     }
 }
@@ -481,13 +482,13 @@ mod tests {
     #[test]
     fn mouse_position_is_relative_to_the_element() {
         // The webview rarely sits at the window origin, so the offset has to go.
-        let event = mouse_event(point(px(140.), px(90.)), bounds(100., 50.), 0);
+        let event = mouse_event(point(px(140.), px(90.)), bounds(100., 50.), 1., 0);
         assert_eq!((event.x, event.y), (40, 40));
     }
 
     #[test]
     fn mouse_position_rounds_rather_than_truncates() {
-        let event = mouse_event(point(px(10.6), px(10.4)), bounds(0., 0.), 0);
+        let event = mouse_event(point(px(10.6), px(10.4)), bounds(0., 0.), 1., 0);
         assert_eq!((event.x, event.y), (11, 10));
     }
 

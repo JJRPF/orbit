@@ -238,7 +238,7 @@ fn root() -> Option<PathBuf> {
 
 /// What the pages' `{{…}}` placeholders stand for: the browser's name, so it
 /// is spelled out only in `brand.rs`, and what the About page shows.
-fn placeholders() -> [(&'static str, String); 15] {
+fn placeholders() -> [(&'static str, String); 17] {
     let (cef, chromium) = gpui_cef::engine_version().unwrap_or(("unknown", "unknown"));
     [
         ("{{name}}", crate::brand::NAME.into()),
@@ -263,6 +263,15 @@ fn placeholders() -> [(&'static str, String); 15] {
         // On what only a Mac has.
         ("{{mac_only}}", platform("", "hidden")),
         ("{{os}}", platform("macOS", "Linux")),
+        // The key shortcuts start with.
+        ("{{mod}}", platform("⌘", "Ctrl+")),
+        (
+            "{{default_browser_help}}",
+            platform(
+                "macOS will ask you to confirm.",
+                "Linux desktops do not take this from an app. Set it in your desktop settings (on Omarchy, in the Omarchy menu).",
+            ),
+        ),
         ("{{file_manager}}", platform("Finder", "your file manager")),
         (
             "{{system_settings}}",

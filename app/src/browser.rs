@@ -1561,7 +1561,7 @@ impl BrowserWindow {
             accelerated: crate::dev::var("ORBIT_CPU_FRAMES").is_err(),
             // The page is the card: same 12px rounding, no border around it,
             // so no sliver of anything shows at its corners.
-            corner_radius: PAGE_RADIUS,
+            corner_radius: crate::window_chrome::corner(PAGE_RADIUS),
             context_menu: Some(page_ui::context_menu),
             answers_requests: true,
             ..WebviewOptions::url(url)
@@ -3216,11 +3216,7 @@ impl BrowserWindow {
                        label: &'static str,
                        danger: bool,
                        on_click: fn(&mut Window, &mut App)| {
-            let hot = if danger {
-                0xe5484dff
-            } else {
-                colors().text_dim
-            };
+            let hot = colors().text_dim;
             div()
                 .id(id)
                 .flex()
@@ -3231,6 +3227,13 @@ impl BrowserWindow {
                 .bg(rgba(hot))
                 .group_hover("window-controls", |dot| {
                     dot.size(px(22.)).bg(rgba(colors().glass))
+                })
+                .hover(move |dot| {
+                    if danger {
+                        dot.bg(rgba(0xe5484dff))
+                    } else {
+                        dot
+                    }
                 })
                 .child(
                     div()
@@ -3397,6 +3400,12 @@ impl BrowserWindow {
             .on_mouse_down(MouseButton::Left, window_drag_handle);
         match layout {
             SidebarLayout::Fullscreen => strip
+                .child(self.render_sidebar_toggle(cx))
+                .child(div().flex_1())
+                .child(self.render_nav_buttons(cx)),
+            // Where there are no traffic lights, there is nothing to leave
+            // room for: the toggle takes the left, as in fullscreen.
+            SidebarLayout::Window if cfg!(not(target_os = "macos")) => strip
                 .child(self.render_sidebar_toggle(cx))
                 .child(div().flex_1())
                 .child(self.render_nav_buttons(cx)),
@@ -4869,8 +4878,8 @@ impl BrowserWindow {
         // An agent's page is a card on the window's glass as a page beside a
         // sidebar is, though it has none.
         let page_radius = match self.is_agent() {
-            true => PAGE_RADIUS,
-            false => PAGE_RADIUS * docked,
+            true => crate::window_chrome::corner(PAGE_RADIUS),
+            false => crate::window_chrome::corner(PAGE_RADIUS) * docked,
         };
         // What the page or the browser has to say, as cards over the page.
         let notices: Vec<AnyElement> = [
@@ -5299,7 +5308,9 @@ impl BrowserWindow {
             }))
             .children((docked >= 1.).then(|| self.render_sidebar_resize_handle(cx)))
             // Last, so on top of everything.
-            .when(cfg!(not(target_os = "macos")) && !onboarding, |root| {
+            .when(cfg!(not(target_os = "macos"))
+            && !onboarding
+            && crate::settings::current().window_controls, |root| {
                 root.child(self.render_window_controls())
             })
     }

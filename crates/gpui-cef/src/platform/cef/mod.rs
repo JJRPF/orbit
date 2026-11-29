@@ -1250,14 +1250,14 @@ impl Webview {
         }
     }
 
-    /// Steps the page zoom the way Chrome's Cmd-+, Cmd-- and Cmd-0 do.
     /// The page's zoom as a factor of its normal size: 1 is 100%.
     pub fn zoom_factor(&self) -> f64 {
         if let Some(page) = self.shared.webkit() {
             return page.magnification();
         }
+        let base = zoom_base(self.shared.view_scale());
         self.host()
-            .map_or(1., |host| ZOOM_STEP.powf(host.zoom_level()))
+            .map_or(1., |host| ZOOM_STEP.powf(host.zoom_level() - base))
     }
 
     /// Zooms the page to `factor` of its normal size: below 1 lays it out in
@@ -1267,7 +1267,8 @@ impl Webview {
             return page.set_magnification(factor.clamp(0.25, 5.));
         }
         if let Some(host) = self.host() {
-            host.set_zoom_level(factor.max(0.25).ln() / ZOOM_STEP.ln());
+            let base = zoom_base(self.shared.view_scale());
+            host.set_zoom_level(factor.max(0.25).ln() / ZOOM_STEP.ln() + base);
         }
     }
 
@@ -1281,6 +1282,26 @@ impl Webview {
             });
         }
         let Some(host) = self.host() else { return };
+        if !cfg!(target_os = "macos") {
+            // Chrome's steps, from the zoom the person sees: 100% is the
+            // zoom that makes the page the window's size in pixels.
+            const STEPS: [f64; 16] = [
+                0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 3., 4., 5.,
+            ];
+            let now = self.zoom_factor();
+            return self.set_zoom_factor(match zoom {
+                crate::Zoom::In => STEPS
+                    .into_iter()
+                    .find(|step| *step > now + 0.01)
+                    .unwrap_or(5.),
+                crate::Zoom::Out => STEPS
+                    .into_iter()
+                    .rev()
+                    .find(|step| *step < now - 0.01)
+                    .unwrap_or(0.25),
+                crate::Zoom::Reset => 1.,
+            });
+        }
         host.zoom(match zoom {
             crate::Zoom::In => ZoomCommand::IN,
             crate::Zoom::Out => ZoomCommand::OUT,
@@ -1587,7 +1608,12 @@ impl Webview {
         let Some(host) = self.host() else { return };
         let flags =
             input::with_pressed_button(input::modifiers(&event.modifiers), event.pressed_button);
-        let cef_event = input::mouse_event(event.position, self.shared.bounds(), flags);
+        let cef_event = input::mouse_event(
+            event.position,
+            self.shared.bounds(),
+            self.shared.view_scale(),
+            flags,
+        );
         host.send_mouse_move_event(Some(&cef_event), 0);
     }
 
@@ -1598,7 +1624,12 @@ impl Webview {
         };
         let flags =
             input::with_pressed_button(input::modifiers(&event.modifiers), Some(event.button));
-        let cef_event = input::mouse_event(event.position, self.shared.bounds(), flags);
+        let cef_event = input::mouse_event(
+            event.position,
+            self.shared.bounds(),
+            self.shared.view_scale(),
+            flags,
+        );
         host.send_mouse_click_event(Some(&cef_event), button, 0, event.click_count as i32);
     }
 
@@ -1608,7 +1639,12 @@ impl Webview {
             return;
         };
         let flags = input::modifiers(&event.modifiers);
-        let cef_event = input::mouse_event(event.position, self.shared.bounds(), flags);
+        let cef_event = input::mouse_event(
+            event.position,
+            self.shared.bounds(),
+            self.shared.view_scale(),
+            flags,
+        );
         host.send_mouse_click_event(Some(&cef_event), button, 1, event.click_count as i32);
     }
 
@@ -1621,7 +1657,12 @@ impl Webview {
         }
         let Some(host) = self.host() else { return };
         let flags = input::modifiers(&event.modifiers);
-        let cef_event = input::mouse_event(event.position, self.shared.bounds(), flags);
+        let cef_event = input::mouse_event(
+            event.position,
+            self.shared.bounds(),
+            self.shared.view_scale(),
+            flags,
+        );
         let (dx, dy) = match event.delta {
             ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
             ScrollDelta::Lines(delta) => (delta.x * LINE_HEIGHT, delta.y * LINE_HEIGHT),
@@ -1677,6 +1718,12 @@ impl Webview {
 const VEIL_LONGEST: std::time::Duration = std::time::Duration::from_millis(1500);
 pub(crate) const VEIL_FOR_PAINT: std::time::Duration = std::time::Duration::from_millis(700);
 pub(crate) const VEIL_NO_SCRIPT: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// The zoom level that makes a page the size of the window in pixels when
+/// the view is `view_scale` times bigger than the window is in DIPs.
+pub(crate) fn zoom_base(view_scale: f32) -> f64 {
+    (view_scale.max(1.) as f64).ln() / ZOOM_STEP.ln()
+}
 
 /// Chromium's zoom levels are powers of this: level 1 is 120%.
 const ZOOM_STEP: f64 = 1.2;
@@ -1798,7 +1845,7 @@ impl WebviewSurface {
     /// than stretched, which warps the page on every frame of a resize. The
     /// webview's background, sampled from the page, fills any gap.
     fn page_element(&self, frame: &Frame) -> AnyElement {
-        let scale = self.shared.paint_scale().max(1.);
+        let scale = self.shared.scale_factor().max(1.);
         let (pixel_width, pixel_height) = match frame {
             Frame::Accelerated(buffer) => (buffer.get_width() as f32, buffer.get_height() as f32),
             Frame::Cpu(image) => {

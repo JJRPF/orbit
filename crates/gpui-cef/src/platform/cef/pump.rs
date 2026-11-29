@@ -556,8 +556,18 @@ fn tick_off_screen(view: &View) {
         if let Some(host) = view.shared.host() {
             use cef::ImplBrowserHost as _;
             log::trace!(target: "perf", "was_resized");
-            if view.shared.scale_news() {
-                host.notify_screen_info_changed();
+            if let Some(before) = view.shared.scale_news() {
+                #[cfg(not(target_os = "macos"))]
+                {
+                    // The page was zoomed to the old scale's pixels.
+                    let now = view.shared.scale_factor();
+                    host.set_zoom_level(
+                        host.zoom_level() + super::zoom_base(now) - super::zoom_base(before),
+                    );
+                    host.notify_screen_info_changed();
+                }
+                #[cfg(target_os = "macos")]
+                let _ = before;
             }
             host.was_resized();
         }

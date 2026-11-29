@@ -592,3 +592,25 @@ pub fn floating_kind() -> gpui::WindowKind {
         gpui::WindowKind::PopUp
     }
 }
+
+/// `radius`, or nothing where the desktop draws square windows: a card with
+/// round corners inside a square window looks out of place. Only Hyprland
+/// says so, and only by asking it once.
+pub fn corner(radius: f32) -> f32 {
+    #[cfg(target_os = "linux")]
+    {
+        static SQUARE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let square = *SQUARE.get_or_init(|| {
+            std::process::Command::new("hyprctl")
+                .args(["getoption", "-j", "decoration:rounding"])
+                .output()
+                .ok()
+                .and_then(|out| String::from_utf8(out.stdout).ok())
+                .is_some_and(|json| json.contains("\"int\": 0"))
+        });
+        if square {
+            return 0.;
+        }
+    }
+    radius
+}

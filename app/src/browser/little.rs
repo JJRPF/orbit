@@ -190,7 +190,7 @@ fn open(start: Start, cx: &mut App) {
                         Some(_) => super::page_ui::private_context_menu,
                         None => super::page_ui::context_menu,
                     }),
-                    corner_radius: PAGE_RADIUS,
+                    corner_radius: crate::window_chrome::corner(PAGE_RADIUS),
                     ..BrowserWindow::page_options(&url)
                 };
                 cx.new(|cx| Webview::new(window, cx, options))
@@ -202,7 +202,7 @@ fn open(start: Start, cx: &mut App) {
             }
         };
         webview.update(cx, |page, cx| {
-            page.set_corner_radius(px(PAGE_RADIUS));
+            page.set_corner_radius(px(crate::window_chrome::corner(PAGE_RADIUS)));
             cx.notify();
         });
         let raise = in_front && torn.is_some();

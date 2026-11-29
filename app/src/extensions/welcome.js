@@ -351,7 +351,7 @@ orbit.listen((message) => {
   passwordsCome = Boolean(savesPasswords);
   $('default-note').textContent = defaultBrowser
     ? '{{short_name}} is your default browser.'
-    : '{{os}} will ask you to confirm.';
+    : '{{default_browser_help}}';
   defaultButton.disabled = defaultBrowser;
   defaultButton.textContent = defaultBrowser ? 'Done' : 'Make Default';
   // Asked or answered since: the step comes or goes.

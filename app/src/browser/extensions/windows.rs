@@ -621,7 +621,7 @@ impl Hub {
                         WebviewOptions {
                             windowed: crate::dev::var("ORBIT_OSR").is_err(),
                             reserved_shortcuts: crate::actions::browser_shortcuts(),
-                            corner_radius: PAGE_RADIUS,
+                            corner_radius: crate::window_chrome::corner(PAGE_RADIUS),
                             ..page_options
                         },
                     )
