@@ -50,17 +50,17 @@
 
   <section class="pane" id="pane-general" role="tabpanel" aria-labelledby="tab-general">
   <section class="card">
-    <div class="row">
+    <div class="row" {{mac_only}}>
       <div>
         Default browser
         <p class="note" id="default-note"></p>
       </div>
       <button id="default-browser">Make Default</button>
     </div>
-    <div class="row">
+    <div class="row" {{mac_only}}>
       <div>
         Open {{short_name}} when you log in
-        <p class="note">You can also change this in System Settings, under Login Items.</p>
+        <p class="note">You can also change this in {{system_settings}}.</p>
       </div>
       <label class="switch"><input type="checkbox" id="open-at-login" aria-label="Open {{short_name}} when you log in"><span></span></label>
     </div>
@@ -94,8 +94,8 @@
     </div>
   </section>
 
-  <h2 class="group" id="app-icon-title">App icon</h2>
-  <section class="card">
+  <h2 class="group" id="app-icon-title" {{mac_only}}>App icon</h2>
+  <section class="card" {{mac_only}}>
     <div class="row">
       <div>
         <div class="icons" id="app-icons" role="radiogroup" aria-labelledby="app-icon-title"></div>
@@ -200,7 +200,7 @@
     <div class="row" id="usage-row" hidden>
       <div>
         Send anonymous usage counts
-        <p class="note">Once when installed and at most once a day: only {{short_name}}'s and macOS's versions and the kind of processor. No ID, no IP address kept, nothing about the sites you visit. Crash reports are always asked about separately. <a href="{{website_url}}/privacy">Exactly what's sent</a></p>
+        <p class="note">Once when installed and at most once a day: only {{short_name}}'s and {{os}}'s versions and the kind of processor. No ID, no IP address kept, nothing about the sites you visit. Crash reports are always asked about separately. <a href="{{website_url}}/privacy">Exactly what's sent</a></p>
       </div>
       <label class="switch"><input type="checkbox" data-setting="usage_counts" aria-label="Send anonymous usage counts"><span></span></label>
     </div>
@@ -221,7 +221,7 @@
 
   <section class="pane" id="pane-agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
   <section class="card">
-    <div class="row"><div><p class="note">An agent is an AI tool you run on this Mac, such as Claude Code. {{short_name}} has no AI of its own and sends nothing anywhere: what an agent reads goes wherever that agent sends it. An agent opens a window of its own in {{short_name}} and browses in it. You see what it does there, and can take the window over at any time. To stop agents altogether, turn them off under Experimental.</p></div></div>
+    <div class="row"><div><p class="note">An agent is an AI tool you run on {{this_computer}}, such as Claude Code. {{short_name}} has no AI of its own and sends nothing anywhere: what an agent reads goes wherever that agent sends it. An agent opens a window of its own in {{short_name}} and browses in it. You see what it does there, and can take the window over at any time. To stop agents altogether, turn them off under Experimental.</p></div></div>
     <div class="row" id="agent-setup">
       <div>
         <label for="agent-kind">Connect an agent</label>
@@ -267,7 +267,7 @@
     </div>
   </section>
 
-  <h2 class="group">Move to another Mac</h2>
+  <h2 class="group">Move to {{another_computer}}</h2>
   <section class="card">
     <div class="row">
       <div>
@@ -286,7 +286,7 @@
     <div class="row">
       <div>
         Let agents use {{short_name}}
-        <p class="note">AI tools you run on this Mac, such as Claude Code, can browse in a window of their own. Set them up under Agents once this is on.</p>
+        <p class="note">AI tools you run on {{this_computer}}, such as Claude Code, can browse in a window of their own. Set them up under Agents once this is on.</p>
       </div>
       <label class="switch"><input type="checkbox" data-setting="agents" aria-label="Let agents use {{short_name}}"><span></span></label>
     </div>

@@ -112,7 +112,7 @@ fn ask_before_closing_the_last(window: &mut gpui::Window, cx: &mut App) -> bool 
 
 /// Closes `window` the way its close button does: the last one asks first
 /// while something is downloading.
-fn close_window(window: &mut gpui::Window, cx: &mut App) {
+pub(crate) fn close_window(window: &mut gpui::Window, cx: &mut App) {
     if ask_before_closing_the_last(window, cx) {
         window.remove_window();
     }

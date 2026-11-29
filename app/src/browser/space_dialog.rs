@@ -26,7 +26,7 @@ use gpui::{
     AnimationExt, AnyElement, App, Bounds, BoxShadow, Context, ElementId, Entity, EventEmitter,
     FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     Pixels, SharedString, Subscription, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions,
+    WindowHandle, WindowOptions,
 };
 
 use super::{
@@ -2104,7 +2104,7 @@ impl BrowserWindow {
             titlebar: None,
             focus: takes_keyboard,
             show: true,
-            kind: WindowKind::PopUp,
+            kind: crate::window_chrome::overlay_kind(),
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,

@@ -25,7 +25,7 @@ use std::{
 use gpui::{
     div, point, prelude::*, px, rgb, rgba, size, AnyElement, App, Bounds, Context, ElementId,
     Entity, MouseButton, Role, SharedString, Subscription, Task, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowOptions,
 };
 use gpui_cef::{MediaPermissions, PermissionRequest, Webview, WebviewEvent};
 use serde_json::{Map, Value};
@@ -336,7 +336,7 @@ impl BrowserWindow {
             focus: false,
             show: true,
             // Above every app's windows, on every desktop, like Arc's.
-            kind: WindowKind::PopUp,
+            kind: crate::window_chrome::floating_kind(),
             is_movable: true,
             is_resizable: true,
             window_min_size: Some(size(

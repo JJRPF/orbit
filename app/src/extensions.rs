@@ -238,7 +238,7 @@ fn root() -> Option<PathBuf> {
 
 /// What the pages' `{{…}}` placeholders stand for: the browser's name, so it
 /// is spelled out only in `brand.rs`, and what the About page shows.
-fn placeholders() -> [(&'static str, String); 9] {
+fn placeholders() -> [(&'static str, String); 15] {
     let (cef, chromium) = gpui_cef::engine_version().unwrap_or(("unknown", "unknown"));
     [
         ("{{name}}", crate::brand::NAME.into()),
@@ -254,7 +254,30 @@ fn placeholders() -> [(&'static str, String); 9] {
         ),
         ("{{website_url}}", crate::brand::WEBSITE_URL.into()),
         ("{{scheme}}", crate::brand::SCHEME.into()),
+        // What the computer's own things are called.
+        ("{{this_computer}}", platform("this Mac", "this computer")),
+        (
+            "{{another_computer}}",
+            platform("another Mac", "another computer"),
+        ),
+        // On what only a Mac has.
+        ("{{mac_only}}", platform("", "hidden")),
+        ("{{os}}", platform("macOS", "Linux")),
+        ("{{file_manager}}", platform("Finder", "your file manager")),
+        (
+            "{{system_settings}}",
+            platform("System Settings", "your system settings"),
+        ),
     ]
+}
+
+fn platform(mac: &str, elsewhere: &str) -> String {
+    if cfg!(target_os = "macos") {
+        mac
+    } else {
+        elsewhere
+    }
+    .into()
 }
 
 /// A page file with its placeholders filled in.

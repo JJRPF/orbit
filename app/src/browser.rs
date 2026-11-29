@@ -27,7 +27,7 @@ use gpui::{
     ImageSource, InteractiveElement, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
     MouseMoveEvent, RenderImage, Role, ScrollWheelEvent, SharedString, Stateful, StyledText,
     Subscription, Task, TouchPhase, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
-    WindowKind, WindowOptions,
+    WindowOptions,
 };
 use gpui_cef::{CrashKind, EditCommand, Webview, WebviewOptions, Zoom};
 
@@ -1811,7 +1811,13 @@ impl BrowserWindow {
         self.remember_closed(vec![closed], cx);
         if pinned {
             self.save_spaces(cx);
-            self.show_toast("Removed. ⌘Z brings it back.", cx);
+            self.show_toast(
+                &format!(
+                    "Removed. {} brings it back.",
+                    crate::style::shortcut_hint("⌘Z")
+                ),
+                cx,
+            );
         }
     }
 
@@ -2285,8 +2291,9 @@ impl BrowserWindow {
         if cleared > 0 {
             self.show_toast(
                 format!(
-                    "Cleared {cleared} tab{}. ⌘Z brings {} back.",
+                    "Cleared {cleared} tab{}. {} brings {} back.",
                     if cleared == 1 { "" } else { "s" },
+                    crate::style::shortcut_hint("⌘Z"),
                     if cleared == 1 { "it" } else { "them" }
                 ),
                 cx,
@@ -2399,8 +2406,14 @@ impl BrowserWindow {
         let message = format!("Delete “{}”?", space.name);
         let detail = match space.tabs.len() {
             0 => "It has no tabs.".to_string(),
-            1 => "Its tab will be closed. ⌘⇧T reopens it.".to_string(),
-            count => format!("Its {count} tabs will be closed. ⌘⇧T reopens them."),
+            1 => format!(
+                "Its tab will be closed. {} reopens it.",
+                crate::style::shortcut_hint("⌘⇧T")
+            ),
+            count => format!(
+                "Its {count} tabs will be closed. {} reopens them.",
+                crate::style::shortcut_hint("⌘⇧T")
+            ),
         };
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
@@ -2771,7 +2784,7 @@ impl BrowserWindow {
             titlebar: None,
             focus: true,
             show: true,
-            kind: WindowKind::PopUp,
+            kind: crate::window_chrome::overlay_kind(),
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,
@@ -3194,6 +3207,74 @@ impl BrowserWindow {
         })
     }
 
+    /// Close, maximize and minimize, for a desktop whose windows have none of
+    /// their own: three dots in the top right corner that open into buttons
+    /// when the pointer comes near, as on iPadOS.
+    fn render_window_controls(&self) -> impl IntoElement {
+        let control = |id: &'static str,
+                       icon_name: &'static str,
+                       label: &'static str,
+                       danger: bool,
+                       on_click: fn(&mut Window, &mut App)| {
+            let hot = if danger {
+                0xe5484dff
+            } else {
+                colors().text_dim
+            };
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .size(px(7.))
+                .bg(rgba(hot))
+                .group_hover("window-controls", |dot| {
+                    dot.size(px(22.)).bg(rgba(colors().glass))
+                })
+                .child(
+                    div()
+                        .opacity(0.)
+                        .group_hover("window-controls", |glyph| glyph.opacity(1.))
+                        .child(icon(icon_name, rgba(colors().text))),
+                )
+                .on_click(move |_, window, cx| on_click(window, cx))
+                .aria_label(label)
+        };
+        div()
+            .group("window-controls")
+            // The whole corner is what the pointer has to come near.
+            .absolute()
+            .top_0()
+            .right_0()
+            .w(px(96.))
+            .h(px(36.))
+            .pr(px(12.))
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(6.))
+            .child(control(
+                "minimize-window",
+                "minus",
+                "Minimize",
+                false,
+                |window, _| window.minimize_window(),
+            ))
+            .child(control(
+                "maximize-window",
+                "square",
+                "Maximize",
+                false,
+                |window, _| window.zoom_window(),
+            ))
+            .child(control("close-window", "x", "Close", true, |window, cx| {
+                crate::close_window(window, cx)
+            }))
+            .id("window-controls")
+            .occlude()
+    }
+
     /// Back, forward, and reload/stop.
     fn render_nav_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (can_go_back, can_go_forward, has_page) = match self.active_webview() {
@@ -3321,7 +3402,7 @@ impl BrowserWindow {
                 .child(self.render_nav_buttons(cx)),
             SidebarLayout::Window => strip
                 .justify_end()
-                .pl(px(TRAFFIC_LIGHTS_WIDTH - self.sidebar_inset))
+                .pl(px((TRAFFIC_LIGHTS_WIDTH - self.sidebar_inset).max(0.)))
                 .child(self.render_sidebar_toggle(cx))
                 .child(self.render_nav_buttons(cx)),
         }
@@ -4953,6 +5034,9 @@ impl BrowserWindow {
             // windows: first, so everything else draws on top of it. It has
             // no mouse handlers, so the pointer goes straight through.
             .child(self.render_backdrop(window))
+            .when(cfg!(not(target_os = "macos")) && !onboarding, |root| {
+                root.child(self.render_window_controls())
+            })
             .text_color(rgba(colors().text))
             // Before the page in an agent's window hears a key: Esc stops
             // the agent.

@@ -29,7 +29,7 @@ use std::{
 use gpui::{
     div, img, point, prelude::*, px, rgba, size, AnyElement, App, Bounds, Context, Entity,
     Focusable, FontWeight, Global, Keystroke, MouseButton, Pixels, Point, Role, SharedString,
-    Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
+    Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
     WindowOptions,
 };
 use gpui_cef::{Webview, WebviewEvent, WebviewOptions};
@@ -1897,7 +1897,7 @@ impl Hub {
             // Mac: nothing may take the keyboard from them.
             focus: crate::dev::var("ORBIT_DEV_BACKGROUND").is_err(),
             show: true,
-            kind: WindowKind::PopUp,
+            kind: crate::window_chrome::overlay_kind(),
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,

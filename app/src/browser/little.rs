@@ -35,7 +35,7 @@ use crate::{
 /// How tall the strip above the page is.
 const BAR_HEIGHT: f32 = 40.;
 /// Room left for the traffic lights.
-const TRAFFIC_LIGHTS_ROOM: f32 = 80.;
+const TRAFFIC_LIGHTS_ROOM: f32 = if cfg!(target_os = "macos") { 80. } else { 0. };
 /// The glass that shows beside and under the page, which is a card on it as
 /// a page is in a browser window.
 const INSET: f32 = 6.;

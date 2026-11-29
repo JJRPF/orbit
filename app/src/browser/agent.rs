@@ -1110,7 +1110,9 @@ impl BrowserWindow {
             .gap_3()
             // Room for the window's own three buttons and a breath after
             // them, less the margin this strip is already in from.
-            .pl(px(TRAFFIC_LIGHTS_WIDTH - super::PAGE_MARGIN + 14.))
+            .pl(px(
+                (TRAFFIC_LIGHTS_WIDTH - super::PAGE_MARGIN + 14.).max(14.)
+            ))
             .text_sm()
             .on_mouse_down(MouseButton::Left, window_drag_handle)
             .child(who)

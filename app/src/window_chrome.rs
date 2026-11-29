@@ -572,3 +572,23 @@ pub fn set_ground(window: &Window, color: Option<u32>) {
 
 #[cfg(not(target_os = "macos"))]
 pub fn set_ground(_window: &Window, _color: Option<u32>) {}
+
+/// What a see-through panel over the browser window is. On the Mac it is a
+/// pop-up laid exactly over the window. Wayland cannot place a window, so
+/// elsewhere it is a floating child of the browser window: a tiling compositor
+/// floats a window that has a parent, keeps it on the parent's workspace, and
+/// takes its keyboard focus back like any other window's. (A layer-shell
+/// surface over the screen was tried: it stays up across workspaces.)
+pub fn overlay_kind() -> gpui::WindowKind {
+    floating_kind()
+}
+
+/// A little window that stays in front of the one it came from. A tiling
+/// compositor floats a window that has a parent.
+pub fn floating_kind() -> gpui::WindowKind {
+    if cfg!(target_os = "linux") {
+        gpui::WindowKind::Floating
+    } else {
+        gpui::WindowKind::PopUp
+    }
+}

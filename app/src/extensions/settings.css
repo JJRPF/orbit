@@ -48,3 +48,5 @@ body { display: flex; flex-direction: column; }
 /* What to copy has the card's whole width, under the words about it. */
 #agent-setup { flex-wrap: wrap; }
 #agent-setup .command { flex: 0 0 100%; box-sizing: border-box; margin-top: 0; }
+
+[hidden] { display: none !important; }

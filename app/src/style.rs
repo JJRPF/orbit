@@ -426,7 +426,8 @@ pub const TRAFFIC_LIGHTS_ORIGIN: (f32, f32) = (20., 19.);
 /// Height of the strip the traffic lights sit in.
 pub const TITLEBAR_HEIGHT: f32 = 52.;
 /// Room left of the titlebar controls for the traffic lights.
-pub const TRAFFIC_LIGHTS_WIDTH: f32 = 84.;
+/// There are none off the Mac: its windows have no buttons on the left.
+pub const TRAFFIC_LIGHTS_WIDTH: f32 = if cfg!(target_os = "macos") { 84. } else { 0. };
 
 pub fn icon(name: &str, color: impl Into<Hsla>) -> impl IntoElement {
     svg()
@@ -615,7 +616,8 @@ pub fn floating_card_shadow() -> Vec<BoxShadow> {
 }
 
 /// A keycap, for shortcut hints.
-pub fn key_hint(keys: &'static str) -> Div {
+/// Written with the Mac's symbols, shown in the platform's own words.
+pub fn key_hint(keys: &str) -> Div {
     div()
         .px(px(6.))
         .py(px(1.))
@@ -625,7 +627,7 @@ pub fn key_hint(keys: &'static str) -> Div {
         .border_color(rgba(colors().stroke))
         .text_xs()
         .text_color(rgba(colors().text_dim))
-        .child(keys)
+        .child(shortcut_hint(keys))
 }
 
 /// Lets a strip of the window drag it around, the way a native titlebar does.
@@ -667,4 +669,22 @@ mod tests {
         assert_eq!(mix_rgb(0x000000, 0xff8040, 0.5), 0x804020);
         assert_eq!(mix_rgb(0x123456, 0xabcdef, 0.), 0x123456);
     }
+}
+
+/// A shortcut written with the Mac's symbols (`⌘⇧T`) in the platform's own
+/// words: `Ctrl+Shift+T` off the Mac.
+pub fn shortcut_hint(mac: &str) -> String {
+    if cfg!(target_os = "macos") {
+        return mac.into();
+    }
+    let mut hint = String::new();
+    for character in mac.chars() {
+        match character {
+            '⌘' | '⌃' => hint.push_str("Ctrl+"),
+            '⇧' => hint.push_str("Shift+"),
+            '⌥' => hint.push_str("Alt+"),
+            other => hint.push(other),
+        }
+    }
+    hint
 }

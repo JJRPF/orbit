@@ -104,7 +104,7 @@ $('finish').onclick = () => {
 const privacy = $('privacy-address');
 privacy.textContent = privacy.dataset.url.replace(/^https?:\/\//, '');
 
-// Importing from another browser on this Mac.
+// Importing from another browser on {{this_computer}}.
 let scanned = false;
 // Whether this build saves passwords, and so has somewhere to import them to.
 let passwordsCome = false;
@@ -158,7 +158,7 @@ const pick = (key) => {
 const showSources = (found) => {
   sources = found;
   if (found.length === 0) {
-    $('import-lead').textContent = 'No other browser was found on this Mac, so there is nothing to bring over.';
+    $('import-lead').textContent = 'No other browser was found on {{this_computer}}, so there is nothing to bring over.';
     for (const id of ['sources', 'import-run', 'import-skip']) $(id).hidden = true;
     $('import-continue').hidden = false;
     return;
@@ -351,7 +351,7 @@ orbit.listen((message) => {
   passwordsCome = Boolean(savesPasswords);
   $('default-note').textContent = defaultBrowser
     ? '{{short_name}} is your default browser.'
-    : 'macOS will ask you to confirm.';
+    : '{{os}} will ask you to confirm.';
   defaultButton.disabled = defaultBrowser;
   defaultButton.textContent = defaultBrowser ? 'Done' : 'Make Default';
   // Asked or answered since: the step comes or goes.
