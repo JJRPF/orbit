@@ -191,6 +191,27 @@ wrap_browser_process_handler! {
     }
 }
 
+/// A page never zoomed has Chromium's own zoom level, 0, which is too small
+/// for a view made of device pixels. Chromium decides a page's level as it
+/// commits, so this is asked again as the page loads.
+#[cfg(not(target_os = "macos"))]
+fn settle_zoom(browser: Option<&mut Browser>, shared: &Shared) {
+    use cef::ImplBrowserHost as _;
+    let base = super::zoom_base(shared.view_scale());
+    if base == 0. {
+        return;
+    }
+    if let Some(host) = browser.and_then(|browser| browser.host()) {
+        log::debug!("zoom level {} (base {base})", host.zoom_level());
+        if host.zoom_level() == 0. {
+            host.set_zoom_level(base);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn settle_zoom(_browser: Option<&mut Browser>, _shared: &Shared) {}
+
 /// The render handler proper. It only stashes frames in `Shared`; gpui does the
 /// actual drawing.
 #[derive(Clone)]
@@ -587,7 +608,7 @@ wrap_display_handler! {
 
         fn on_address_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut cef::Frame>,
             url: Option<&CefString>,
         ) {
@@ -596,6 +617,7 @@ wrap_display_handler! {
             if !frame.is_some_and(|frame| frame.is_main() != 0) {
                 return;
             }
+            settle_zoom(browser, &self.state.shared);
             if let Some(url) = url {
                 self.state.shared.set_url(url.to_string());
             }
@@ -716,18 +738,7 @@ wrap_load_handler! {
             let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else {
                 return;
             };
-            // A site never zoomed has Chromium's own level, 0, which is too
-            // small for a view made of device pixels.
-            #[cfg(not(target_os = "macos"))]
-            if let Some(host) = browser.and_then(|browser| browser.host()) {
-                use cef::ImplBrowserHost as _;
-                let base = super::zoom_base(self.state.shared.view_scale());
-                if base != 0. && host.zoom_level() == 0. {
-                    host.set_zoom_level(base);
-                }
-            }
-            #[cfg(target_os = "macos")]
-            let _ = browser;
+            settle_zoom(browser, &self.state.shared);
             self.state.page.cancel_sign_ins();
             // A new page's first document is in. A web page says when it has
             // painted, and is waited for that long at most; any other has no
@@ -743,11 +754,12 @@ wrap_load_handler! {
 
         fn on_loading_state_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             is_loading: ::std::os::raw::c_int,
             can_go_back: ::std::os::raw::c_int,
             can_go_forward: ::std::os::raw::c_int,
         ) {
+            settle_zoom(browser, &self.state.shared);
             self.state.shared.set_load_state(
                 is_loading != 0,
                 can_go_back != 0,

@@ -439,6 +439,7 @@ impl BrowserWindow {
             focus: true,
             show: true,
             kind: crate::window_chrome::overlay_kind(),
+            app_id: crate::window_chrome::overlay_app_id(),
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,

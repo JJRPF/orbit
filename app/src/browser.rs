@@ -1216,11 +1216,12 @@ impl BrowserWindow {
         // Toggling while peeking keeps the sidebar out for good.
         // The page then makes room for it, from under the floating sidebar.
         let shown = self.sidebar_visible();
+        let keep = self.peeking && !self.show_sidebar;
         let (from, _) = self.sidebar_progress();
         let (dock_from, _) = self.dock_progress();
         self.peeking = false;
         self.peek_task = None;
-        self.show_sidebar = !shown;
+        self.show_sidebar = keep || !shown;
         self.dock_slide = Some(SidebarSlide {
             start: Instant::now(),
             from: dock_from,
@@ -2785,6 +2786,7 @@ impl BrowserWindow {
             focus: true,
             show: true,
             kind: crate::window_chrome::overlay_kind(),
+            app_id: crate::window_chrome::overlay_app_id(),
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,

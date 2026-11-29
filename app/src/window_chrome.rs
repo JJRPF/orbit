@@ -614,3 +614,29 @@ pub fn corner(radius: f32) -> f32 {
     }
     radius
 }
+
+/// The class of the see-through panels laid over a browser window, so a
+/// desktop can treat them differently from a window. None on the Mac.
+pub const OVERLAY_APP_ID: &str = "com.browsewithorbit.app.popup";
+
+pub fn overlay_app_id() -> Option<String> {
+    cfg!(target_os = "linux").then(|| OVERLAY_APP_ID.to_string())
+}
+
+/// A panel is the size of its window so that it lines up with it, and
+/// Hyprland would animate it in, blur what is behind it, dim, outline and
+/// shadow it like a window of its own. Where it is Hyprland, asks it not to
+/// for this class alone. The rule lasts until the config is reloaded; add it
+/// to the config to keep it (docs/linux.md).
+pub fn tame_overlays() {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        let rule = format!(
+            "hl.window_rule({{ match = {{ class = \"^{}$\" }}, no_anim = true, no_blur = true, no_dim = true, no_shadow = true, border_size = 0, rounding = 0 }})",
+            OVERLAY_APP_ID.replace('.', "\\\\.")
+        );
+        let _ = std::process::Command::new("hyprctl")
+            .args(["eval", &rule])
+            .output();
+    }
+}

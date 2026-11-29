@@ -508,6 +508,7 @@ fn finish_launch(
         Err(err) => crash::fail_to_start(&format!("the browser runtime would not start: {err}")),
     }
     startup_mark("the engine has started");
+    window_chrome::tame_overlays();
     let first = first.unwrap_or_else(plan_first_windows);
     let mut events = cx.to_async();
     cef.on_event(move |event| browser::on_runtime_event(event, &mut events));
