@@ -3209,75 +3209,61 @@ impl BrowserWindow {
         })
     }
 
-    /// Close, maximize and minimize, for a desktop whose windows have none of
-    /// their own: three dots in the top right corner that open into buttons
-    /// when the pointer comes near, as on iPadOS.
+    /// Close, minimize and maximize, for a desktop whose windows have none of
+    /// their own, in the sidebar's top strip where the Mac has its traffic
+    /// lights. A tiling desktop has its own, and has none of these.
     fn render_window_controls(&self) -> impl IntoElement {
         let control = |id: &'static str,
                        icon_name: &'static str,
                        label: &'static str,
-                       danger: bool,
+                       color: u32,
                        on_click: fn(&mut Window, &mut App)| {
-            let hot = colors().text_dim;
             div()
                 .id(id)
                 .flex()
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .size(px(7.))
-                .bg(rgba(hot))
-                .group_hover("window-controls", |dot| {
-                    dot.size(px(22.)).bg(rgba(colors().glass))
-                })
-                .hover(move |dot| {
-                    if danger {
-                        dot.bg(rgba(0xe5484dff))
-                    } else {
-                        dot
-                    }
-                })
+                .size(px(13.))
+                .bg(rgba(color))
                 .child(
                     div()
                         .opacity(0.)
                         .group_hover("window-controls", |glyph| glyph.opacity(1.))
-                        .child(icon(icon_name, rgba(colors().text))),
+                        .child(icon(icon_name, rgba(0x000000a0))),
                 )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, window, cx| on_click(window, cx))
                 .aria_label(label)
         };
         div()
             .group("window-controls")
-            // The whole corner is what the pointer has to come near.
-            .absolute()
-            .top_0()
-            .right_0()
-            .w(px(96.))
-            .h(px(36.))
-            .pr(px(12.))
             .flex()
             .items_center()
-            .justify_end()
-            .gap(px(6.))
+            .gap(px(8.))
+            .pl(px(10.))
+            .pr(px(6.))
+            .child(control(
+                "close-window",
+                "x",
+                "Close",
+                0xff5f57ff,
+                |window, cx| crate::close_window(window, cx),
+            ))
             .child(control(
                 "minimize-window",
                 "minus",
                 "Minimize",
-                false,
+                0xfebc2eff,
                 |window, _| window.minimize_window(),
             ))
             .child(control(
                 "maximize-window",
                 "square",
                 "Maximize",
-                false,
+                0x28c840ff,
                 |window, _| window.zoom_window(),
             ))
-            .child(control("close-window", "x", "Close", true, |window, cx| {
-                crate::close_window(window, cx)
-            }))
-            .id("window-controls")
-            .occlude()
     }
 
     /// Back, forward, and reload/stop.
@@ -3408,6 +3394,10 @@ impl BrowserWindow {
             // Where there are no traffic lights, there is nothing to leave
             // room for: the toggle takes the left, as in fullscreen.
             SidebarLayout::Window if cfg!(not(target_os = "macos")) => strip
+                .when(
+                    !self.onboarding && crate::settings::current().window_controls,
+                    |strip| strip.child(self.render_window_controls()),
+                )
                 .child(self.render_sidebar_toggle(cx))
                 .child(div().flex_1())
                 .child(self.render_nav_buttons(cx)),
@@ -5309,12 +5299,6 @@ impl BrowserWindow {
                     .bg(rgba(self.space().theme.tint().0 << 8 | 0xff))
             }))
             .children((docked >= 1.).then(|| self.render_sidebar_resize_handle(cx)))
-            // Last, so on top of everything.
-            .when(cfg!(not(target_os = "macos"))
-            && !onboarding
-            && crate::settings::current().window_controls, |root| {
-                root.child(self.render_window_controls())
-            })
     }
 }
 

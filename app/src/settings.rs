@@ -63,8 +63,8 @@ pub struct Settings {
     pub tab_sleep_minutes: Option<u64>,
     /// Whether a video being watched floats when its tab is left.
     pub float_videos: bool,
-    /// Whether the window controls float in the corner of a window, off the
-    /// Mac. A tiling desktop has its own, and turns these off.
+    /// Whether the window controls sit in the sidebar's top strip, off the
+    /// Mac. Off to begin with on a tiling desktop, which has its own.
     pub window_controls: bool,
     /// Whether agents outside Orbit may use it: Orbit then listens on its
     /// agent socket (see `crate::agent`). Off until the person turns it on,
@@ -100,7 +100,7 @@ impl Default for Settings {
             today_archive_hours: Some(DEFAULT_TODAY_ARCHIVE),
             tab_sleep_minutes: Some(DEFAULT_TAB_SLEEP),
             float_videos: true,
-            window_controls: true,
+            window_controls: !crate::window_chrome::tiling(),
             agents: false,
             link_routes: Vec::new(),
             onboarded: false,

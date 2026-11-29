@@ -640,3 +640,17 @@ pub fn tame_overlays() {
             .output();
     }
 }
+
+/// Whether the desktop tiles windows, and draws or does without their
+/// controls itself: Hyprland, Sway, i3 and niri say so in the environment.
+pub fn tiling() -> bool {
+    cfg!(target_os = "linux")
+        && [
+            "HYPRLAND_INSTANCE_SIGNATURE",
+            "SWAYSOCK",
+            "I3SOCK",
+            "NIRI_SOCKET",
+        ]
+        .into_iter()
+        .any(|name| std::env::var_os(name).is_some())
+}
