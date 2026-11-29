@@ -5034,9 +5034,6 @@ impl BrowserWindow {
             // windows: first, so everything else draws on top of it. It has
             // no mouse handlers, so the pointer goes straight through.
             .child(self.render_backdrop(window))
-            .when(cfg!(not(target_os = "macos")) && !onboarding, |root| {
-                root.child(self.render_window_controls())
-            })
             .text_color(rgba(colors().text))
             // Before the page in an agent's window hears a key: Esc stops
             // the agent.
@@ -5301,6 +5298,10 @@ impl BrowserWindow {
                     .bg(rgba(self.space().theme.tint().0 << 8 | 0xff))
             }))
             .children((docked >= 1.).then(|| self.render_sidebar_resize_handle(cx)))
+            // Last, so on top of everything.
+            .when(cfg!(not(target_os = "macos")) && !onboarding, |root| {
+                root.child(self.render_window_controls())
+            })
     }
 }
 

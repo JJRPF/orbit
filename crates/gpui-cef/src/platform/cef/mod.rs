@@ -778,7 +778,16 @@ impl Webview {
         let parent_view = if options.windowed {
             let parent = native::parent_view(window);
             if parent.is_none() {
-                log::error!("no native view to embed in; falling back to off-screen rendering");
+                // Always so off the Mac: pages are drawn off-screen there.
+                let level = if cfg!(target_os = "macos") {
+                    log::Level::Error
+                } else {
+                    log::Level::Debug
+                };
+                log::log!(
+                    level,
+                    "no native view to embed in; falling back to off-screen rendering"
+                );
             }
             parent
         } else {

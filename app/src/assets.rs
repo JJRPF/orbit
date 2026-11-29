@@ -17,6 +17,7 @@ macro_rules! icons {
 }
 
 const ICONS: &[(&str, &[u8])] = icons![
+    "square",
     "adjustments-horizontal",
     "alert-triangle",
     "arrow-clockwise",
