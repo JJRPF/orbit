@@ -4,6 +4,8 @@
 #
 #   scripts/linux-bundle.sh            # dev profile
 #   scripts/linux-bundle.sh --release  # release profile
+#   scripts/linux-bundle.sh --release --archive
+#                                      # also target/orbit-linux-<arch>.tar.gz
 #
 # The bundle runs from wherever it is put: `target/bundle-linux/orbit-browser`.
 set -euo pipefail
@@ -14,10 +16,14 @@ export CEF_PATH="${CEF_PATH:-$HOME/.local/share/cef}"
 
 profile=debug
 cargo_flags=()
-if [[ "${1:-}" == "--release" ]]; then
-  profile=release
-  cargo_flags+=(--release)
-fi
+archive=0
+for arg in "$@"; do
+  case "$arg" in
+    --release) profile=release; cargo_flags+=(--release) ;;
+    --archive) archive=1 ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
 
 cargo build "${cargo_flags[@]}" -p orbit-browser -p orbit-agent
 
@@ -45,3 +51,9 @@ for optional in libvk_swiftshader.so libvulkan.so.1 vk_swiftshader_icd.json libE
 done
 
 echo "bundle ready: $out/orbit-browser"
+
+if [[ $archive == 1 ]]; then
+  tarball="target/orbit-linux-$(uname -m).tar.gz"
+  tar -C target -czf "$tarball" --transform 's,^bundle-linux,orbit,' bundle-linux
+  echo "archive ready: $tarball"
+fi

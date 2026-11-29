@@ -1,6 +1,6 @@
 # Orbit Browser
 
-A macOS browser, free to [download](https://browsewithorbit.com), with a Rust + [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui)
+A macOS and Linux browser, free to [download](https://browsewithorbit.com), with a Rust + [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui)
 shell over Chromium, embedded through CEF 158. Each page is Chromium's own native
 view inside a gpui window, so scrolling, resizing, input and rendering are
 Chromium's, and the sidebar and everything around the page are gpui's.
@@ -287,8 +287,9 @@ set up, and what to do about your cookies first, is in [docs/release.md](docs/re
 - **Alloy-style pages.** Windowed pages on macOS are forced to CEF's Alloy style, so
   there is no Chrome UI to fall back on, and `chrome://history`, `settings` and
   friends are refused.
-- **macOS only.** The app is macOS-specific and the Windows job has been removed
-  from CI. `crates/gpui-cef/src/platform/wry` is unmaintained and no longer built.
+- **Linux** (aarch64 and x86_64) is a port, see [docs/linux.md](docs/linux.md).
+  Pages are drawn off-screen and the rest of the Mac-only features are stubbed
+  out. There is no Windows build and the Windows job has been removed from CI. `crates/gpui-cef/src/platform/wry` is unmaintained and no longer built.
   Treat it as history.
 - **Partly unproven.** The smoke test, the release bundle, signing, notarizing and
   the updater were written away from a Mac: they are typechecked and their logic

@@ -1789,7 +1789,7 @@ impl WebviewSurface {
     /// than stretched, which warps the page on every frame of a resize. The
     /// webview's background, sampled from the page, fills any gap.
     fn page_element(&self, frame: &Frame) -> AnyElement {
-        let scale = self.shared.scale_factor().max(1.);
+        let scale = self.shared.paint_scale().max(1.);
         let (pixel_width, pixel_height) = match frame {
             Frame::Accelerated(buffer) => (buffer.get_width() as f32, buffer.get_height() as f32),
             Frame::Cpu(image) => {

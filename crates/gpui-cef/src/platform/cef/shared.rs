@@ -104,6 +104,8 @@ pub(crate) struct Shared {
     reported_size: Cell<Size<Pixels>>,
     /// The scale factor reported by `RenderHandler::get_screen_info`.
     scale_factor: Cell<f32>,
+    /// The scale factor CEF last asked for, through `screen_info`.
+    scale_asked: Cell<f32>,
     /// The latest frame of the page itself.
     view: FrameSlot,
     /// The latest frame of the popup layer, and where to draw it.
@@ -214,6 +216,7 @@ impl Shared {
             view_size: Cell::new(size(px(800.), px(600.))),
             reported_size: Cell::new(size(px(800.), px(600.))),
             scale_factor: Cell::new(1.),
+            scale_asked: Cell::new(1.),
             view: FrameSlot::default(),
             popup: FrameSlot::default(),
             popup_visible: Cell::new(false),
@@ -503,6 +506,26 @@ impl Shared {
 
     pub(crate) fn scale_factor(&self) -> f32 {
         self.scale_factor.get()
+    }
+
+    /// The scale Chromium paints at. Its off-screen frames come out at one
+    /// pixel per DIP on Linux whatever scale it is told (checked on CEF 158),
+    /// so there the frame is drawn stretched to the window's scale instead.
+    pub(crate) fn paint_scale(&self) -> f32 {
+        if cfg!(target_os = "macos") {
+            self.scale_factor.get()
+        } else {
+            1.
+        }
+    }
+
+    /// CEF asks for the scale factor when it makes the browser and whenever
+    /// told the screen changed. Records that it was told, and says whether
+    /// that is news: a window that moves to another screen, or gets its scale
+    /// from the compositor after the browser was made, has to say so.
+    pub(crate) fn scale_news(&self) -> bool {
+        let now = self.paint_scale();
+        (self.scale_asked.replace(now) - now).abs() >= f32::EPSILON
     }
 
     pub(crate) fn put_frame(&self, frame: Frame) {
@@ -800,7 +823,7 @@ impl Shared {
         self.resized.set(false);
         let reported = self.view_size.get();
         self.reported_size.set(reported);
-        let scale = self.scale_factor.get();
+        let scale = self.paint_scale();
         // CEF expects ScaleToCeiledSize of the whole-DIP view rect.
         let device = |dips: Pixels| (f32::from(dips).round() * scale).ceil() as usize;
         self.resize_in_flight.set(Some((
@@ -1082,7 +1105,8 @@ mod tests {
         assert_eq!(shared.reported_size(), size(px(640.), px(480.)));
 
         // A frame at the size in flight, in device pixels, lets the next go.
-        shared.frame_arrived(1280, 960);
+        let device = shared.paint_scale() as usize;
+        shared.frame_arrived(640 * device, 480 * device);
         assert!(!shared.resize_in_flight());
         assert!(shared.take_resize_to_send());
         assert_eq!(shared.reported_size(), size(px(700.), px(500.)));

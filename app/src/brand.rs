@@ -131,6 +131,10 @@ pub fn logs_dir() -> Option<PathBuf> {
 /// this launch go on without it, or it would make a new profile, and with
 /// that in the way the old one would never move: see [`Moved::OldIsRunning`].
 pub fn move_folders_from_old_name() -> Moved {
+    // The old name only ever shipped on the Mac.
+    if cfg!(not(target_os = "macos")) {
+        return Moved::Done;
+    }
     let Some(home) = home() else {
         return Moved::Done;
     };
@@ -319,6 +323,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn an_old_profile_moves_to_the_new_name() {
         let home = scratch("move");
@@ -379,6 +384,7 @@ mod tests {
         fs::remove_dir_all(&profile).ok();
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_new_profile_that_exists_is_never_written_over() {
         let home = scratch("keep");
@@ -399,6 +405,7 @@ mod tests {
         fs::remove_dir_all(&home).ok();
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_file_where_the_old_folder_was_is_left_alone() {
         let home = scratch("file");

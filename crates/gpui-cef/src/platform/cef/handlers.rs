@@ -223,7 +223,24 @@ wrap_render_handler! {
             let Some(screen_info) = screen_info else {
                 return 0;
             };
-            screen_info.device_scale_factor = self.state.shared.scale_factor();
+            screen_info.device_scale_factor = self.state.shared.paint_scale();
+            #[cfg(not(target_os = "macos"))]
+            {
+                // Chromium off the Mac takes the scale from the screen's
+                // geometry too, and ignores it when that is left empty.
+                let size = self.state.shared.reported_size();
+                let rect = Rect {
+                    x: 0,
+                    y: 0,
+                    width: (f32::from(size.width).round() as i32).max(1),
+                    height: (f32::from(size.height).round() as i32).max(1),
+                };
+                screen_info.depth = 24;
+                screen_info.depth_per_component = 8;
+                screen_info.rect = Rect { ..rect };
+                screen_info.available_rect = rect;
+            }
+            log::trace!(target: "perf", "screen_info @{}", screen_info.device_scale_factor);
             1
         }
 

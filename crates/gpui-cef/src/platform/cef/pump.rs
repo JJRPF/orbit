@@ -556,6 +556,9 @@ fn tick_off_screen(view: &View) {
         if let Some(host) = view.shared.host() {
             use cef::ImplBrowserHost as _;
             log::trace!(target: "perf", "was_resized");
+            if view.shared.scale_news() {
+                host.notify_screen_info_changed();
+            }
             host.was_resized();
         }
     }
