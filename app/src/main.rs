@@ -175,6 +175,8 @@ fn window_options(start: &WindowStart, cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(bounds),
         display_id,
+        // What the desktop knows the app by: its icon, its launcher entry.
+        app_id: Some("com.browsewithorbit.app".into()),
         // An agent's window does not come to the front or take the keyboard:
         // whoever opens it puts it behind the window in front
         // (`window_chrome::show_behind`).
@@ -443,11 +445,17 @@ fn launch(cef: &Runtime, arrivals: &Arrivals, cx: &mut App) {
     let on_frame = rest.clone();
     let scheduled = frame_of.update(cx, |_, window, _| {
         window.on_next_frame(move |_, cx| {
-            cx.defer(move |cx| {
-                if let Some((cef, first, arrivals)) = on_frame.take() {
-                    guarded(|| finish_launch(&cef, Some(first), &arrivals, false, cx));
-                }
-            });
+            // A task, not `defer`: on Wayland a deferred call still runs
+            // inside the window's frame callback, which keeps the window's
+            // callbacks borrowed, and the new window cannot set its own.
+            cx.spawn(async move |cx| {
+                cx.update(|cx| {
+                    if let Some((cef, first, arrivals)) = on_frame.take() {
+                        guarded(|| finish_launch(&cef, Some(first), &arrivals, false, cx));
+                    }
+                });
+            })
+            .detach();
         });
     });
     if let Err(error) = scheduled {

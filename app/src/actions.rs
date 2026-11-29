@@ -123,7 +123,7 @@ actions!(
 macro_rules! shortcuts {
     ($($(#[$comment:meta])* ($keys:literal, $action:expr)),* $(,)?) => {
         pub fn bind_keys(cx: &mut App) {
-            cx.bind_keys([$(KeyBinding::new($keys, $action, None)),*]);
+            cx.bind_keys([$(KeyBinding::new(&gpui_cef::native_keystroke($keys), $action, None)),*]);
         }
 
         /// Every shortcut's keystroke, in gpui binding syntax.
@@ -417,7 +417,7 @@ pub fn command_named(name: &str) -> Option<&'static Command> {
 /// Whether the browser itself uses a keystroke.
 pub fn is_browser_shortcut(keystroke: &gpui::Keystroke) -> bool {
     ALL_SHORTCUTS.iter().any(|keys| {
-        gpui::Keystroke::parse(keys)
+        gpui_cef::parse_keystroke(keys)
             .is_ok_and(|ours| ours.modifiers == keystroke.modifiers && ours.key == keystroke.key)
     })
 }
@@ -640,7 +640,7 @@ mod tests {
     #[test]
     fn every_shortcut_is_one_gpui_can_read() {
         for keys in ALL_SHORTCUTS {
-            assert!(gpui::Keystroke::parse(keys).is_ok(), "{keys}");
+            assert!(gpui_cef::parse_keystroke(keys).is_ok(), "{keys}");
         }
     }
 

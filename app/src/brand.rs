@@ -53,19 +53,49 @@ pub const WEBSITE_URL: &str = "https://browsewithorbit.com";
 /// The license the browser's own code is under.
 pub const LICENSE: &str = "GPL-3.0";
 
+/// macOS keeps everything in `~/Library`; the old name's folders were there
+/// on every platform.
 fn library(home: &Path) -> PathBuf {
     home.join("Library")
 }
 
 /// The profile folder under `home`: Chromium's user data and the browser's
 /// own files.
+#[cfg(target_os = "macos")]
 fn profile_dir_in(home: &Path) -> PathBuf {
     library(home).join("Application Support").join(NAME)
 }
 
 /// Where crash logs go under `home`.
+#[cfg(target_os = "macos")]
 fn logs_dir_in(home: &Path) -> PathBuf {
     library(home).join("Logs").join(NAME)
+}
+
+/// `$XDG_DATA_HOME/orbit-browser`, or `~/.local/share/orbit-browser`: the
+/// profile folder, kept to one lower-case word as folders there are.
+#[cfg(not(target_os = "macos"))]
+fn profile_dir_in(home: &Path) -> PathBuf {
+    xdg("XDG_DATA_HOME", home, ".local/share").join(FOLDER)
+}
+
+/// `$XDG_STATE_HOME/orbit-browser`, or `~/.local/state/orbit-browser`.
+#[cfg(not(target_os = "macos"))]
+fn logs_dir_in(home: &Path) -> PathBuf {
+    xdg("XDG_STATE_HOME", home, ".local/state").join(FOLDER)
+}
+
+#[cfg(not(target_os = "macos"))]
+const FOLDER: &str = "orbit-browser";
+
+/// An XDG base directory: the variable if it holds an absolute path, as the
+/// specification asks, else `fallback` under `home`.
+#[cfg(not(target_os = "macos"))]
+fn xdg(variable: &str, home: &Path, fallback: &str) -> PathBuf {
+    std::env::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home.join(fallback))
 }
 
 fn home() -> Option<PathBuf> {
@@ -275,6 +305,7 @@ mod tests {
         assert!(manifest.contains(&format!("display-name = \"{NAME}\"")));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_folders_are_named_after_the_browser() {
         let home = Path::new("/Users/me");

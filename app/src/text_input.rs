@@ -48,27 +48,93 @@ const MASK: char = '•';
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("backspace", Backspace, Some(CONTEXT)),
-        KeyBinding::new("delete", Delete, Some(CONTEXT)),
-        KeyBinding::new("alt-backspace", DeleteWordLeft, Some(CONTEXT)),
-        KeyBinding::new("cmd-backspace", DeleteToStart, Some(CONTEXT)),
-        KeyBinding::new("left", Left, Some(CONTEXT)),
-        KeyBinding::new("right", Right, Some(CONTEXT)),
-        KeyBinding::new("alt-left", WordLeft, Some(CONTEXT)),
-        KeyBinding::new("alt-right", WordRight, Some(CONTEXT)),
-        KeyBinding::new("shift-left", SelectLeft, Some(CONTEXT)),
-        KeyBinding::new("shift-right", SelectRight, Some(CONTEXT)),
-        KeyBinding::new("shift-alt-left", SelectWordLeft, Some(CONTEXT)),
-        KeyBinding::new("shift-alt-right", SelectWordRight, Some(CONTEXT)),
-        KeyBinding::new("cmd-left", Home, Some(CONTEXT)),
-        KeyBinding::new("home", Home, Some(CONTEXT)),
-        KeyBinding::new("cmd-right", End, Some(CONTEXT)),
-        KeyBinding::new("end", End, Some(CONTEXT)),
-        KeyBinding::new("shift-cmd-left", SelectHome, Some(CONTEXT)),
-        KeyBinding::new("shift-home", SelectHome, Some(CONTEXT)),
-        KeyBinding::new("shift-cmd-right", SelectEnd, Some(CONTEXT)),
-        KeyBinding::new("shift-end", SelectEnd, Some(CONTEXT)),
-        KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some(CONTEXT)),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("backspace"),
+            Backspace,
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(&gpui_cef::native_keystroke("delete"), Delete, Some(CONTEXT)),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("alt-backspace"),
+            DeleteWordLeft,
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("cmd-backspace"),
+            DeleteToStart,
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(&gpui_cef::native_keystroke("left"), Left, Some(CONTEXT)),
+        KeyBinding::new(&gpui_cef::native_keystroke("right"), Right, Some(CONTEXT)),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("alt-left"),
+            WordLeft,
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("alt-right"),
+            WordRight,
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("shift-left"),
+            SelectLeft,
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("shift-right"),
+            SelectRight,
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("shift-alt-left"),
+            SelectWordLeft,
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("shift-alt-right"),
+            SelectWordRight,
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(&gpui_cef::native_keystroke("cmd-left"), Home, Some(CONTEXT)),
+        KeyBinding::new(&gpui_cef::native_keystroke("home"), Home, Some(CONTEXT)),
+        KeyBinding::new(&gpui_cef::native_keystroke("cmd-right"), End, Some(CONTEXT)),
+        KeyBinding::new(&gpui_cef::native_keystroke("end"), End, Some(CONTEXT)),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("shift-cmd-left"),
+            SelectHome,
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("shift-home"),
+            SelectHome,
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("shift-cmd-right"),
+            SelectEnd,
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("shift-end"),
+            SelectEnd,
+            Some(CONTEXT),
+        ),
+        KeyBinding::new(
+            &gpui_cef::native_keystroke("ctrl-cmd-space"),
+            ShowCharacterPalette,
+            Some(CONTEXT),
+        ),
+    ]);
+    // Off the Mac, Control and the arrows move by words, and Home and End go
+    // to the ends of the line, which is what Command did.
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([
+        KeyBinding::new("ctrl-backspace", DeleteWordLeft, Some(CONTEXT)),
+        KeyBinding::new("ctrl-left", WordLeft, Some(CONTEXT)),
+        KeyBinding::new("ctrl-right", WordRight, Some(CONTEXT)),
+        KeyBinding::new("shift-ctrl-left", SelectWordLeft, Some(CONTEXT)),
+        KeyBinding::new("shift-ctrl-right", SelectWordRight, Some(CONTEXT)),
     ]);
 }
 
