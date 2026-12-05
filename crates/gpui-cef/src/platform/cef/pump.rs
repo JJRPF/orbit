@@ -561,10 +561,22 @@ fn tick_off_screen(view: &View) {
                 {
                     // The page was zoomed to the old scale's pixels.
                     let now = view.shared.scale_factor();
-                    host.set_zoom_level(
-                        host.zoom_level() + super::zoom_base(now) - super::zoom_base(before),
-                    );
-                    host.notify_screen_info_changed();
+                    let level = host.zoom_level();
+                    // Per-host zoom is shared by every view of a site, so a
+                    // page made while gpui still reported another scale can
+                    // already be zoomed for this one (see `settle_zoom`).
+                    // Adding the difference then zooms it a whole scale too
+                    // far, and that is what is remembered next time.
+                    if let Some(zoomed) =
+                        super::zoom_after_scale_change(level, before, now)
+                    {
+                        host.set_zoom_level(zoomed);
+                        log::debug!(
+                            target: "perf",
+                            "zoom {level} -> {zoomed} for scale {before} -> {now}"
+                        );
+                        host.notify_screen_info_changed();
+                    }
                 }
                 #[cfg(target_os = "macos")]
                 let _ = before;

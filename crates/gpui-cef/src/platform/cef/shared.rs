@@ -547,6 +547,14 @@ impl Shared {
         ((before - now).abs() >= f32::EPSILON).then_some(before)
     }
 
+    /// Says the page's zoom is right for the scale it is at now, so a scale
+    /// change it was just set for is not news to the pump. Without this, a
+    /// page whose zoom `settle_zoom` set as the window landed on its display
+    /// gets the change added on top of it, and shows a scale too big.
+    pub(crate) fn zoom_settled(&self) {
+        self.scale_asked.set(self.scale_factor.get());
+    }
+
     pub(crate) fn put_frame(&self, frame: Frame) {
         // One line in the log is enough to tell which path is live.
         if !self.received_frame.replace(true) {
@@ -1200,6 +1208,24 @@ mod tests {
         shared.set_layout(bounds(0., 0., 640., 480.), 2., None);
         assert!(shared.take_resized());
         assert_eq!(shared.scale_factor(), 2.);
+    }
+
+    #[test]
+    fn a_settled_zoom_is_not_a_scale_change() {
+        let shared = Shared::new("about:blank".into());
+        shared.set_layout(bounds(0., 0., 640., 480.), 1., None);
+        assert!(shared.take_resized());
+
+        // The window lands on a Retina display: the page is owed a zoom for
+        // it, and the pump is the one to add it...
+        shared.set_layout(bounds(0., 0., 640., 480.), 2., None);
+        assert_eq!(shared.scale_news(), Some(1.));
+
+        // ...unless the page's zoom was just set for the scale it is now on.
+        // Then the change is already accounted for, and adding it again would
+        // leave the page a whole scale too big.
+        shared.zoom_settled();
+        assert_eq!(shared.scale_news(), None);
     }
 
     #[test]

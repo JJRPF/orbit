@@ -1725,6 +1725,16 @@ pub(crate) fn zoom_base(view_scale: f32) -> f64 {
     (view_scale.max(1.) as f64).ln() / ZOOM_STEP.ln()
 }
 
+/// Where a page's zoom goes when its view's scale changes: the level it had,
+/// shifted by the difference in the bases. A level that already is the new
+/// scale's base needs no move: a window made while gpui still reported another
+/// scale may have been settled for this one (see `settle_zoom`), and adding
+/// the difference would zoom the page a whole scale too far.
+pub(crate) fn zoom_after_scale_change(level: f64, before: f32, now: f32) -> Option<f64> {
+    let base = zoom_base(now);
+    ((level - base).abs() >= f64::EPSILON).then_some(base + level - zoom_base(before))
+}
+
 /// Chromium's zoom levels are powers of this: level 1 is 120%.
 const ZOOM_STEP: f64 = 1.2;
 
@@ -2083,6 +2093,28 @@ fn framework_binary(exe: &std::path::Path) -> Option<std::path::PathBuf> {
 mod tests {
     #[cfg(target_os = "macos")]
     use super::framework_binary;
+
+    #[test]
+    fn a_page_settled_for_its_scale_is_not_zoomed_again() {
+        use super::{zoom_after_scale_change, zoom_base};
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+
+        // The page was settled for scale 2 before its view was laid out
+        // there, so the change asks for a zoom it already has.
+        assert_eq!(zoom_after_scale_change(zoom_base(2.), 1., 2.), None);
+
+        // A page still at the old scale's base moves to the new one.
+        assert!(close(
+            zoom_after_scale_change(zoom_base(1.), 1., 2.).unwrap(),
+            zoom_base(2.)
+        ));
+
+        // A page the user zoomed keeps that zoom across the change.
+        assert!(close(
+            zoom_after_scale_change(zoom_base(2.) - 1., 2., 4.).unwrap(),
+            zoom_base(4.) - 1.
+        ));
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

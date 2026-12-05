@@ -205,6 +205,10 @@ fn settle_zoom(browser: Option<&mut Browser>, shared: &Shared) {
         log::debug!("zoom level {} (base {base})", host.zoom_level());
         if host.zoom_level() == 0. {
             host.set_zoom_level(base);
+            // The page is zoomed for the scale it is on: a scale change the
+            // pump has not answered yet is already accounted for, and adding
+            // it again would leave the page a scale too big.
+            shared.zoom_settled();
         }
     }
 }
