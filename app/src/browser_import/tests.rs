@@ -1830,3 +1830,143 @@ fn safari_is_always_offered_and_never_read_from_a_folder() {
     assert!(read.bookmarks.is_empty() && read.history.is_empty() && read.extensions.is_empty());
     assert!(read.warnings.is_empty(), "{:?}", read.warnings);
 }
+
+/// Zen's `profiles.ini` as Zen writes it on Linux: each profile directly in
+/// the user data folder, and the default named by the install section.
+const ZEN_LINUX_PROFILES: &str = "[General]
+StartWithLastProfile=1
+Version=2
+
+[Profile0]
+Name=Default (release)
+IsRelative=1
+Path=rtt915df.Default (release)
+
+[Install15B76BAA26BA15E7]
+Default=rtt915df.Default (release)
+Locked=1
+
+[Profile1]
+Name=Default Profile
+IsRelative=1
+Path=wsbsl337.Default Profile
+Default=1
+";
+
+#[test]
+fn linux_scans_zen_profiles_beside_profiles_ini_under_the_config_folder() {
+    let root = Support::new("linux-zen");
+    let config = root.0.join("config");
+    root.write("config/zen/profiles.ini", ZEN_LINUX_PROFILES);
+    // Made and never used: nothing to bring.
+    root.write("config/zen/wsbsl337.Default Profile/times.json", "{}");
+    places(
+        &config.join("zen/rtt915df.Default (release)/places.sqlite"),
+        &firefox_sample(),
+    );
+    let sources = scan_linux(&root.0.join("home"), &config);
+    let found: Vec<_> = sources
+        .iter()
+        .map(|source| {
+            (
+                source.id.as_str(),
+                source.profile.as_str(),
+                source.bookmarks,
+                source.history,
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            "zen:rtt915df.Default (release)",
+            "Default (release)",
+            5,
+            true
+        )]
+    );
+    assert_eq!(
+        sources[0].dir,
+        config.join("zen/rtt915df.Default (release)")
+    );
+}
+
+#[test]
+fn linux_finds_firefox_in_either_folder_and_lists_a_profile_once() {
+    let root = Support::new("linux-firefox");
+    let home = root.0.join("home");
+    let config = root.0.join("config");
+    let ini =
+        "[Profile0]\nName=default-release\nIsRelative=1\nPath=a1.default-release\nDefault=1\n";
+    // The XDG folder a newer Firefox makes, and the old `~/.mozilla`, both
+    // with the same profile: the XDG one is kept.
+    root.write("config/mozilla/firefox/profiles.ini", ini);
+    places(
+        &config.join("mozilla/firefox/a1.default-release/places.sqlite"),
+        &firefox_sample(),
+    );
+    root.write("home/.mozilla/firefox/profiles.ini", ini);
+    places(
+        &home.join(".mozilla/firefox/a1.default-release/places.sqlite"),
+        "INSERT INTO moz_places (id, url, title) VALUES (1, 'https://a.example/', 'A');
+         INSERT INTO moz_bookmarks VALUES (10, 1, 1, 5, 0, 'A', 'b1');",
+    );
+    let both = scan_linux(&home, &config);
+    assert_eq!(both.len(), 1);
+    assert_eq!(both[0].id, "firefox:a1.default-release");
+    assert_eq!(both[0].bookmarks, 5);
+    // Only the old folder: found there.
+    std::fs::remove_dir_all(config.join("mozilla")).unwrap();
+    let old = scan_linux(&home, &config);
+    assert_eq!(old.len(), 1);
+    assert_eq!(old[0].dir, home.join(".mozilla/firefox/a1.default-release"));
+    assert_eq!(old[0].bookmarks, 1);
+}
+
+#[test]
+fn linux_scans_chromium_browsers_by_their_linux_folder_names() {
+    let root = Support::new("linux-chromium");
+    let config = root.0.join("config");
+    root.write(
+        "config/google-chrome/Local State",
+        r#"{"profile":{"info_cache":{"Default":{"name":"Person 1"}}}}"#,
+    );
+    root.write("config/google-chrome/Default/Bookmarks", BOOKMARKS);
+    root.write("config/BraveSoftware/Brave-Browser/Default/History", "");
+    root.write("config/vivaldi/Default/Bookmarks", BOOKMARKS);
+    // Opera's one profile is the folder itself.
+    root.write("config/opera/Preferences", "{}");
+    root.write("config/opera/Bookmarks", BOOKMARKS);
+    // The Mac's folder names mean nothing here.
+    root.write("config/Google/Chrome/Default/Bookmarks", BOOKMARKS);
+    let sources = scan_linux(&root.0.join("home"), &config);
+    let ids: Vec<_> = sources.iter().map(|source| source.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "chrome:Default",
+            "brave:Default",
+            "vivaldi:Default",
+            "opera:Default"
+        ]
+    );
+    assert_eq!(sources[0].profile, "Person 1");
+}
+
+#[test]
+fn browsers_only_made_for_the_mac_have_no_linux_folder() {
+    for key in ["arc", "dia", "comet", "sidekick", "opera-gx", "edge-canary"] {
+        let browser = BROWSERS.iter().find(|browser| browser.key == key).unwrap();
+        assert!(browser.linux_dirs().is_empty(), "{key}");
+    }
+    for browser in BROWSERS {
+        for (_, dir) in browser.linux_dirs() {
+            assert!(
+                Path::new(dir)
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_))),
+                "{dir}"
+            );
+        }
+    }
+}

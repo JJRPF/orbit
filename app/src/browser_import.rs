@@ -562,68 +562,73 @@ fn profile_dirs(user_data: &Path, names: &HashMap<String, String>) -> Vec<String
 /// `~/Library/Application Support` outside tests. Profiles with nothing to
 /// bring are left out. This reads bookmarks and preferences, which are small,
 /// and only looks at whether there is a history, so it is quick.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn scan_in(support: &Path) -> Vec<Source> {
     let mut sources = Vec::new();
     for browser in BROWSERS {
-        let user_data = support.join(browser.dir);
-        if !user_data.is_dir() {
-            continue;
-        }
-        if browser.is_firefox {
-            sources.extend(scan_firefox(browser, &user_data));
-            continue;
-        }
-        let names = read_small(&user_data.join("Local State"))
-            .map(|text| profile_names(&text))
-            .unwrap_or_default();
-        let sidebar = browser
-            .is_arc
-            .then(|| arc::read_sidebar(&user_data).ok())
-            .flatten();
-        let mut dirs = profile_dirs(&user_data, &names);
-        // Opera has no profile folders: its one profile is the folder itself.
-        let flat = dirs.is_empty() && user_data.join("Preferences").is_file();
-        if flat {
-            dirs.push(String::new());
-        }
-        for dir in dirs {
-            let path = if flat {
-                user_data.clone()
-            } else {
-                user_data.join(&dir)
-            };
-            let id_dir = if flat { "Default" } else { dir.as_str() };
-            let profile = names.get(&dir).cloned().unwrap_or_else(|| match id_dir {
-                "Default" => "Default".to_string(),
-                other => other.to_string(),
-            });
-            let (bookmarks, spaces) = match &sidebar {
-                Some(sidebar) => {
-                    let profile = arc::ArcProfile::from_dir(id_dir);
-                    (sidebar.count_pins(&profile), sidebar.count_spaces(&profile))
-                }
-                None if browser.is_arc => (0, 0),
-                None => (
-                    bookmarks::read_profile(&path)
-                        .and_then(Result::ok)
-                        .map_or(0, |found| found.count),
-                    0,
-                ),
-            };
-            let source = Source {
-                id: format!("{}:{id_dir}", browser.key),
-                browser: *browser,
-                profile,
-                history: path.join("History").is_file(),
-                extensions: extensions::read_profile(&path).ids.len(),
-                dir: path,
-                bookmarks,
-                spaces,
-            };
-            if source.bookmarks > 0 || source.history || source.extensions > 0 || source.spaces > 0
-            {
-                sources.push(source);
+        sources.extend(scan_user_data(browser, &support.join(browser.dir)));
+    }
+    sources
+}
+
+/// The profiles with something to bring in one browser's user data folder.
+fn scan_user_data(browser: &Browser, user_data: &Path) -> Vec<Source> {
+    let mut sources = Vec::new();
+    if !user_data.is_dir() {
+        return sources;
+    }
+    if browser.is_firefox {
+        return scan_firefox(browser, user_data);
+    }
+    let names = read_small(&user_data.join("Local State"))
+        .map(|text| profile_names(&text))
+        .unwrap_or_default();
+    let sidebar = browser
+        .is_arc
+        .then(|| arc::read_sidebar(user_data).ok())
+        .flatten();
+    let mut dirs = profile_dirs(user_data, &names);
+    // Opera has no profile folders: its one profile is the folder itself.
+    let flat = dirs.is_empty() && user_data.join("Preferences").is_file();
+    if flat {
+        dirs.push(String::new());
+    }
+    for dir in dirs {
+        let path = if flat {
+            user_data.to_path_buf()
+        } else {
+            user_data.join(&dir)
+        };
+        let id_dir = if flat { "Default" } else { dir.as_str() };
+        let profile = names.get(&dir).cloned().unwrap_or_else(|| match id_dir {
+            "Default" => "Default".to_string(),
+            other => other.to_string(),
+        });
+        let (bookmarks, spaces) = match &sidebar {
+            Some(sidebar) => {
+                let profile = arc::ArcProfile::from_dir(id_dir);
+                (sidebar.count_pins(&profile), sidebar.count_spaces(&profile))
             }
+            None if browser.is_arc => (0, 0),
+            None => (
+                bookmarks::read_profile(&path)
+                    .and_then(Result::ok)
+                    .map_or(0, |found| found.count),
+                0,
+            ),
+        };
+        let source = Source {
+            id: format!("{}:{id_dir}", browser.key),
+            browser: *browser,
+            profile,
+            history: path.join("History").is_file(),
+            extensions: extensions::read_profile(&path).ids.len(),
+            dir: path,
+            bookmarks,
+            spaces,
+        };
+        if source.bookmarks > 0 || source.history || source.extensions > 0 || source.spaces > 0 {
+            sources.push(source);
         }
     }
     sources
@@ -660,9 +665,99 @@ fn scan_firefox(browser: &Browser, user_data: &Path) -> Vec<Source> {
 }
 
 /// `~/Library/Application Support`.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn support_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
     Some(PathBuf::from(home).join("Library/Application Support"))
+}
+
+/// What a folder a browser keeps its data in on Linux is under.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinuxBase {
+    /// `$XDG_CONFIG_HOME`, or `~/.config` without it.
+    Config,
+    /// The home folder.
+    Home,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl Browser {
+    /// Where this browser keeps its user data folder on Linux, in the order
+    /// they are looked in: none for a browser only made for the Mac (and
+    /// Windows), and more than one where it has moved. Like the less common
+    /// browsers' folders on the Mac, these are from what is known of each.
+    pub fn linux_dirs(&self) -> &'static [(LinuxBase, &'static str)] {
+        use LinuxBase::{Config, Home};
+        match self.key {
+            "chrome" => &[(Config, "google-chrome")],
+            "chrome-beta" => &[(Config, "google-chrome-beta")],
+            "chrome-dev" => &[(Config, "google-chrome-unstable")],
+            "chrome-canary" => &[(Config, "google-chrome-canary")],
+            "chromium" => &[(Config, "chromium")],
+            "brave" => &[(Config, "BraveSoftware/Brave-Browser")],
+            "brave-beta" => &[(Config, "BraveSoftware/Brave-Browser-Beta")],
+            "brave-nightly" => &[(Config, "BraveSoftware/Brave-Browser-Nightly")],
+            "edge" => &[(Config, "microsoft-edge")],
+            "edge-beta" => &[(Config, "microsoft-edge-beta")],
+            "edge-dev" => &[(Config, "microsoft-edge-dev")],
+            "vivaldi" => &[(Config, "vivaldi")],
+            // Opera keeps its one profile in the folder itself, as on the Mac.
+            "opera" => &[(Config, "opera")],
+            "helium" => &[(Config, "net.imput.helium")],
+            "thorium" => &[(Config, "thorium")],
+            "yandex" => &[(Config, "yandex-browser")],
+            "whale" => &[(Config, "naver-whale")],
+            "wavebox" => &[(Config, "wavebox")],
+            // Newer Firefox puts a new user's profiles under the XDG folder,
+            // and leaves an old user's where they were.
+            "firefox" => &[(Config, "mozilla/firefox"), (Home, ".mozilla/firefox")],
+            // Zen's profiles sit in the folder itself, not under `Profiles/`:
+            // `profiles.ini` says where, and is followed as it is.
+            "zen" => &[(Config, "zen"), (Home, ".zen")],
+            "librewolf" => &[(Config, "librewolf/librewolf"), (Home, ".librewolf")],
+            "waterfox" => &[(Home, ".waterfox")],
+            "floorp" => &[(Home, ".floorp")],
+            // Arc, Dia, Comet, Sidekick, Opera GX, Edge Canary: none for
+            // Linux. Mullvad Browser keeps its profile inside its own folder,
+            // wherever that was unpacked.
+            _ => &[],
+        }
+    }
+}
+
+/// Every profile of every browser found in its Linux folders, under `home`
+/// and `config` (`$XDG_CONFIG_HOME`). A profile found twice, in a browser's
+/// new folder and its old one, is listed once, from the first.
+#[cfg(any(target_os = "linux", test))]
+pub fn scan_linux(home: &Path, config: &Path) -> Vec<Source> {
+    let mut sources: Vec<Source> = Vec::new();
+    for browser in BROWSERS {
+        for (base, dir) in browser.linux_dirs() {
+            let base = match base {
+                LinuxBase::Config => config,
+                LinuxBase::Home => home,
+            };
+            for source in scan_user_data(browser, &base.join(dir)) {
+                if !sources.iter().any(|known| known.id == source.id) {
+                    sources.push(source);
+                }
+            }
+        }
+    }
+    sources
+}
+
+/// The home folder and `$XDG_CONFIG_HOME`, which is `~/.config` when it is
+/// not set or not an absolute path.
+#[cfg(target_os = "linux")]
+pub fn linux_roots() -> Option<(PathBuf, PathBuf)> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .unwrap_or_else(|| home.join(".config"));
+    Some((home, config))
 }
 
 /// Safari's one row. What it has is not known until its export is read.
@@ -679,8 +774,13 @@ pub fn safari_source() -> Source {
     }
 }
 
-/// Every browser profile on this Mac with something to bring, and Safari.
+/// Every browser profile on this computer with something to bring, and on a
+/// Mac Safari.
 pub fn scan() -> Vec<Source> {
+    #[cfg(target_os = "linux")]
+    let mut sources =
+        linux_roots().map_or_else(Vec::new, |(home, config)| scan_linux(&home, &config));
+    #[cfg(not(target_os = "linux"))]
     let mut sources = support_dir().map_or_else(Vec::new, |support| scan_in(&support));
     if cfg!(target_os = "macos") {
         sources.push(safari_source());
