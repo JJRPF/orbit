@@ -493,6 +493,10 @@ fn tick_view(view: &View) {
 
     let stale = view.shared.take_stale_cpu_frames();
     let messages = view.shared.take_messages();
+    #[cfg(target_os = "linux")]
+    let copied = view.shared.page_clipboard().take_copied();
+    #[cfg(not(target_os = "linux"))]
+    let copied: Option<String> = None;
     let events = view.shared.take_events();
     let dirty = view.shared.take_dirty();
     if stale.is_empty() && !dirty {
@@ -507,6 +511,9 @@ fn tick_view(view: &View) {
         }
         for message in messages {
             cx.emit(crate::WebviewEvent::Message(message));
+        }
+        if let Some(text) = copied {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
         for event in events {
             cx.emit(event);

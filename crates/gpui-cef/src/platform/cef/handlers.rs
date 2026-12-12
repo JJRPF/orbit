@@ -640,6 +640,15 @@ wrap_display_handler! {
             let Some(message) = message.map(|message| message.to_string()) else {
                 return 0;
             };
+            // A copy's answer, from whichever frame and script asked for it:
+            // the number it carries is what vouches for it.
+            #[cfg(target_os = "linux")]
+            if crate::message_payload(&message)
+                .is_some_and(|payload| self.state.shared.page_clipboard().hear(payload))
+            {
+                self.state.shared.mark_dirty();
+                return 1;
+            }
             let source = source.map(|source| source.to_string()).unwrap_or_default();
             let required = self.state.shared.message_source();
             let page = self.state.shared.url();

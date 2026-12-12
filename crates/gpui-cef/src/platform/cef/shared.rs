@@ -143,6 +143,9 @@ pub(crate) struct Shared {
     browser: RefCell<Option<Browser>>,
     /// Messages the page posted, waiting for the pump to emit them.
     messages: RefCell<Vec<String>>,
+    /// A page's copy on its way to gpui's clipboard.
+    #[cfg(target_os = "linux")]
+    page_clipboard: super::clipboard::PageClipboard,
     /// Everything else the application should hear, in the same way.
     events: RefCell<Vec<crate::WebviewEvent>>,
     /// The webview is letting go of the browser, so `do_close` should finish
@@ -237,6 +240,8 @@ impl Shared {
             received_frame: Cell::new(false),
             browser: RefCell::new(None),
             messages: RefCell::new(Vec::new()),
+            #[cfg(target_os = "linux")]
+            page_clipboard: Default::default(),
             events: RefCell::new(Vec::new()),
             closing: Cell::new(false),
             popup_template: RefCell::new(None),
@@ -293,6 +298,11 @@ impl Shared {
     pub(crate) fn push_message(&self, message: String) {
         self.messages.borrow_mut().push(message);
         self.dirty.set(true);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn page_clipboard(&self) -> &super::clipboard::PageClipboard {
+        &self.page_clipboard
     }
 
     /// The messages posted since the last call.

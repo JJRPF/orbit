@@ -12,6 +12,8 @@
 //! 4. CEF's message loop is driven by a `CFRunLoopTimer` installed on the main
 //!    run loop; see [`pump`] for why it cannot live on gpui's executor.
 
+#[cfg(target_os = "linux")]
+mod clipboard;
 #[cfg(target_os = "macos")]
 mod copy;
 pub mod devtools_pipe;
@@ -1497,11 +1499,37 @@ impl Webview {
         }
     }
 
-    /// Runs an editing command (copy, paste, ...) on the focused frame.
-    pub fn edit(&self, command: crate::EditCommand) {
+    /// Runs an editing command (copy, paste, ...) on the focused frame. On
+    /// Linux copy, cut and paste go through gpui's clipboard, the desktop's,
+    /// which `cx` is for (see `clipboard`).
+    pub fn edit(&self, command: crate::EditCommand, cx: &gpui::App) {
         let Some(frame) = self.browser.as_ref().and_then(|b| b.focused_frame()) else {
             return;
         };
+        #[cfg(target_os = "linux")]
+        match command {
+            crate::EditCommand::Copy | crate::EditCommand::Cut => {
+                let cut = command == crate::EditCommand::Cut;
+                let nonce = self.shared.page_clipboard().ask();
+                let script = clipboard::copy_script(nonce, cut);
+                frame.execute_java_script(Some(&script.as_str().into()), None, 0);
+                if !cut {
+                    frame.copy();
+                }
+                return;
+            }
+            crate::EditCommand::Paste => {
+                // Nothing there to paste: the page's own clipboard, as before.
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    let script = clipboard::paste_script(&text);
+                    frame.execute_java_script(Some(&script.as_str().into()), None, 0);
+                    return;
+                }
+            }
+            _ => {}
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = cx;
         match command {
             crate::EditCommand::Undo => frame.undo(),
             crate::EditCommand::Redo => frame.redo(),

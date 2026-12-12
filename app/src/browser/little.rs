@@ -692,7 +692,7 @@ impl LittleWindow {
     }
 
     fn edit(&self, command: EditCommand, cx: &App) {
-        self.webview.read(cx).edit(command);
+        self.webview.read(cx).edit(command, cx);
     }
 }
 

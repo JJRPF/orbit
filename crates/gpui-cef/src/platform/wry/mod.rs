@@ -196,7 +196,7 @@ impl Webview {
     pub fn show_dev_tools(&self) {}
 
     /// WebView2 handles editing shortcuts natively, so this does nothing.
-    pub fn edit(&self, _command: crate::EditCommand) {}
+    pub fn edit(&self, _command: crate::EditCommand, _cx: &gpui::App) {}
 
     /// Not supported on this backend yet.
     pub fn set_hidden(&self, _hidden: bool) {}

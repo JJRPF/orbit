@@ -2965,7 +2965,7 @@ impl BrowserWindow {
         };
         let Some(field) = field else {
             if let Some(webview) = self.active_webview() {
-                webview.read(cx).edit(command);
+                webview.read(cx).edit(command, cx);
             }
             return;
         };
