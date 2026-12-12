@@ -5282,6 +5282,7 @@ impl BrowserWindow {
             .children(self.render_extension_panel(window, cx))
             // After the page, so it is on top of it while floating.
             .children(sidebar)
+            .children(self.render_extension_popup(window, cx))
             // What the hole for a tab in hand shows around the tab: its own
             // color, not the dark under the page. The tab is drawn where
             // the pointer is now and the hole where it was a frame ago.

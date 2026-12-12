@@ -22,6 +22,11 @@ the binaries find `libcef.so` through an `$ORIGIN` rpath.
   told, so on a HiDPI screen the view is made as big as the window is in
   device pixels, and the page is zoomed to match (`Shared::view_scale`,
   `zoom_base`). Mouse and popup positions are scaled the same way.
+- **Extension popups are popovers in the browser window**, not windows of
+  their own (`window_chrome::popups_in_window`). Wayland cannot put a window
+  under its button, Omarchy gives every floating window a title bar, and focus
+  that follows the pointer took the focus back, closing the popup, as soon as
+  the pointer moved. A click outside or Escape closes one.
 - **Shortcuts.** Command is Control: `cmd-` in a keymap becomes `ctrl-`
   (`gpui_cef::native_keystroke`). Word movement in text fields is Ctrl-arrows.
 - **Folders** follow XDG: the profile is `$XDG_DATA_HOME/orbit-browser`
