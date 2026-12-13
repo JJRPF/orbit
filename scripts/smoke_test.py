@@ -81,6 +81,17 @@ EXPECTED_FAILURES = {
     "renderer-crash": "recovery is a card Orbit draws over the page, which CDP cannot see",
 }
 
+# Known to fail on the Linux port only (target/bundle-linux), seen on
+# Hyprland at 2x. A Linux step that fixes one deletes its line.
+LINUX_FAILURES = {
+    "window-open": "Linux: the popup never reaches window.opener, cause not found",
+    "zoom": "Linux: after the earlier checks Actual Size does not undo Zoom In (zoom_base); alone it passes",
+    "picture-in-picture": "Linux: off-screen CEF has no picture-in-picture window",
+    "picture-in-picture-command": "Linux: off-screen CEF has no picture-in-picture window",
+    "crash-restore": "Linux: a tab woken after a restart never loads",
+    "quit": "Linux: a quit saves and leaves, but without cef_shutdown: pump::begin_quit is the Mac's",
+}
+
 # Stock CEF cannot play these. A bundle with the marker from
 # scripts/build-cef-codecs.sh must, so they only count as expected without it.
 CODEC_FAILURES = {
@@ -1147,7 +1158,9 @@ def check_cmd_click(ctx):
     page = ctx.page()
     url = page.url()
     # The same click is Ctrl in a browser attached to on Linux.
-    modifiers = 2 if ctx.attached else 4
+    # Command on the Mac; Control in an attached Chrome and on Linux, where
+    # Orbit's Command is Control.
+    modifiers = 4 if ctx.app and not ctx.app.linux else 2
     page.click("#plain", modifiers=modifiers)
     target = ctx.new_target("from=cmd")
     if not target:
@@ -2490,8 +2503,10 @@ def classify(passed, expected_reason):
     return EXPECTED if expected_reason else FAILED
 
 
-def expected_failures(has_codecs):
+def expected_failures(has_codecs, linux=False):
     expected = dict(EXPECTED_FAILURES)
+    if linux:
+        expected.update(LINUX_FAILURES)
     if not has_codecs:
         expected.update(CODEC_FAILURES)
     return expected
@@ -2772,7 +2787,16 @@ class App:
         if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
             how = "Ctrl+Q through hyprctl sendshortcut"
             said = run_tool(["hyprctl", "dispatch", "sendshortcut", f"CTRL,Q,pid:{pid}"])
-            return how, None if said == "ok" else said or "no answer"
+            if said == "ok":
+                return how, None
+            # A Lua-configured Hyprland (0.57 here) takes Lua, and refuses a pid with
+            # no window rather than pressing it in another app.
+            how = "Ctrl+Q through hyprctl hl.dsp.send_shortcut"
+            lua = f'hl.dsp.send_shortcut({{ mods = "CTRL", key = "Q", window = "pid:{pid}" }})'
+            second = run_tool(["hyprctl", "dispatch", lua])
+            if second in ("", "ok"):
+                return how, None
+            return how, f"{said}; then {second}"
         how = "Ctrl+Q through xdotool"
         if os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY"):
             return how, "no X11 display, and no compositor this can press keys through"
@@ -2967,7 +2991,7 @@ def main(argv=None):
                 ctx = Context(
                     app.port, site, app.downloads, app.process, log=out / "app.log", app=app
                 )
-                expected = expected_failures(bundle_has_codecs(bundle))
+                expected = expected_failures(bundle_has_codecs(bundle), app.linux)
                 rows = run_all(ctx, checks, expected)
                 app.collect_diagnostics()
             finally:

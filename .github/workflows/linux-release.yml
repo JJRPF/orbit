@@ -1,8 +1,8 @@
 name: Linux release
 
-# A tag builds the release bundle for both architectures, smoke tests it, and
-# attaches orbit-<tag>-linux-<arch>.tar.gz and their SHA256SUMS to the tag's
-# GitHub Release, which it makes if there is none.
+# A tag builds the release bundle for both architectures, strips libcef.so,
+# smoke tests it, and attaches orbit-<tag>-linux-<arch>.tar.gz and their
+# SHA256SUMS-linux to the tag's GitHub Release, which it makes if there is none.
 on:
   push:
     tags: ["v*"]
@@ -53,8 +53,13 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build the release archive
-        run: scripts/linux-bundle.sh --release --archive
+      - name: Build the release bundle
+        run: scripts/linux-bundle.sh --release
+
+      # libcef.so comes with its symbols: 2.4 GB of a 2.7 GB bundle. Stripped,
+      # it is under 300 MB. Harmless once linux-bundle.sh strips it (#6).
+      - name: Strip libcef.so
+        run: strip --strip-unneeded target/bundle-linux/libcef.so
 
       # A release that does not start is not attached.
       - name: Smoke test it
@@ -62,11 +67,11 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x1000x24"
           python3 scripts/smoke_test.py --bundle target/bundle-linux --out smoke
 
-      - name: Name it for the tag
+      - name: Archive it, named for the tag
         run: |
-          name="orbit-$TAG-linux-${{ matrix.arch }}.tar.gz"
           mkdir dist
-          mv "target/orbit-linux-${{ matrix.arch }}.tar.gz" "dist/$name"
+          tar -C target -czf "dist/orbit-$TAG-linux-${{ matrix.arch }}.tar.gz" \
+            --transform 's,^bundle-linux,orbit,' bundle-linux
 
       - uses: actions/upload-artifact@v4
         with:
