@@ -694,6 +694,9 @@ fn main() {
     };
 
     startup_mark("the engine is loaded");
+    // Asked on a thread now, so Settings and the welcome page have the answer.
+    #[cfg(target_os = "linux")]
+    default_browser::is_default();
 
     // Hand the closure a clone. Moving the value in would run cef_shutdown() the
     // moment the closure returns, taking the process with it.

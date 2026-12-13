@@ -113,7 +113,11 @@ mod platform {
         if scheme != c"http" {
             return Ok(());
         }
+        // With $BROWSER set (Omarchy sets it in terminals) xdg-settings
+        // refuses to change anything; what it writes is mimeapps.list either
+        // way, which is what desktops and Omarchy's launcher read.
         let status = std::process::Command::new("xdg-settings")
+            .env_remove("BROWSER")
             .args([
                 "set",
                 "default-web-browser",
@@ -125,6 +129,9 @@ mod platform {
                 log::error!("xdg-settings would not run: {error}");
                 -1
             })?;
+        // Off the main thread already: the pages sent once this is done
+        // show what the system says now.
+        crate::default_browser::recheck();
         if status.success() {
             Ok(())
         } else {

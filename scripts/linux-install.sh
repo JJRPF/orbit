@@ -234,8 +234,11 @@ allow_in_1password() {
   echo "1Password: added orbit-browser to $allowlist (restart 1Password to pick it up)"
 }
 
+# Without $BROWSER: xdg-settings answers with it, and refuses to set the
+# browser while it is set (Omarchy sets it in terminals). Either way what
+# counts is mimeapps.list, which links from other apps go by.
 is_default() {
-  [[ "$(xdg-settings check default-web-browser "$entry_id.desktop" 2>/dev/null)" == yes ]]
+  [[ "$(env -u BROWSER xdg-settings check default-web-browser "$entry_id.desktop" 2>/dev/null)" == yes ]]
 }
 
 set_default() {
@@ -248,8 +251,11 @@ set_default() {
     echo "xdg-settings is missing (xdg-utils): use Make Default in Orbit's settings" >&2
     return 0
   fi
-  run xdg-settings set default-web-browser "$entry_id.desktop"
-  echo "Orbit is the default browser"
+  if run env -u BROWSER xdg-settings set default-web-browser "$entry_id.desktop"; then
+    ((dry_run)) || echo "Orbit is the default browser"
+  else
+    echo "xdg-settings could not make Orbit the default browser: use Make Default in its settings" >&2
+  fi
 }
 
 remove() {
