@@ -56,6 +56,7 @@ mod notice;
 mod notifications;
 mod onboarding;
 mod page_events;
+mod page_menu;
 mod page_requests;
 mod page_ui;
 mod pages;
@@ -711,6 +712,8 @@ pub struct BrowserWindow {
     space_tip_wait: Option<Task<()>>,
     /// The tab whose right-click menu is open, and where it was clicked.
     tab_menu: Option<(u64, gpui::Point<Pixels>)>,
+    /// A page's right-click menu, where Orbit draws it (off the Mac).
+    page_menu: Option<Entity<page_menu::PageMenuView>>,
     /// The tab row under the pointer.
     hovered_tab: Option<u64>,
     space_switch: Option<SpaceSwitch>,
@@ -843,6 +846,7 @@ impl BrowserWindow {
             spaces: Vec::new(),
             current: 0,
             tab_menu: None,
+            page_menu: None,
             hovered_tab: None,
             active: None,
             recent: Vec::new(),
@@ -5300,6 +5304,7 @@ impl BrowserWindow {
                     .bg(rgba(self.space().theme.tint().0 << 8 | 0xff))
             }))
             .children((docked >= 1.).then(|| self.render_sidebar_resize_handle(cx)))
+            .children(self.page_menu.clone())
     }
 }
 

@@ -1090,6 +1090,11 @@ impl Webview {
             }),
             cx.on_focus_out(focus_handle, window, |this, _, _, _| {
                 input_trace("focus out");
+                // To the menu the application draws for the page: CEF drops
+                // a menu whose page loses focus, and the choice with it.
+                if this.page.has_open_menu() {
+                    return;
+                }
                 this.set_browser_focus(false)
             }),
         ]
@@ -1392,6 +1397,24 @@ impl Webview {
     /// notifies its observers when this changes.
     pub fn page_requests(&self) -> Vec<crate::PageRequest> {
         self.page.requests()
+    }
+
+    /// Answers the right-click menu `id` (see
+    /// [`crate::WebviewEvent::ContextMenu`]) with the command chosen, or with
+    /// none to close it. One already answered is ignored. Cut, copy and
+    /// paste go through [`Self::edit`], so they reach the desktop's
+    /// clipboard, which `cx` is for.
+    pub fn answer_context_menu(&self, id: u64, command: Option<i32>, cx: &gpui::App) {
+        let edit = command.and_then(page::clipboard_command);
+        if !self
+            .page
+            .answer_menu(Some(id), if edit.is_some() { None } else { command })
+        {
+            return;
+        }
+        if let Some(edit) = edit {
+            self.edit(edit, cx);
+        }
     }
 
     /// Answers request `id` (see [`Self::page_requests`]).

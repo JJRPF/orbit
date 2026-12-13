@@ -192,6 +192,63 @@ pub enum MenuEntry {
     Separator,
 }
 
+/// A right-click menu for the application to draw itself, where CEF has no
+/// menu of its own to show: off-screen pages off the Mac. Sent as
+/// [`WebviewEvent::ContextMenu`](crate::WebviewEvent); the page waits until
+/// [`Webview::answer_context_menu`](crate::Webview) says what was chosen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageMenu {
+    /// Which menu this is, for the answer.
+    pub id: u64,
+    /// Where the click was, in window coordinates.
+    pub position: gpui::Point<gpui::Pixels>,
+    pub items: Vec<PageMenuItem>,
+}
+
+// A position is never NaN.
+impl Eq for PageMenu {}
+
+/// A row of a [`PageMenu`], as the page's menu ended up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageMenuItem {
+    Command {
+        /// What to answer with.
+        command: i32,
+        label: String,
+        enabled: bool,
+        checked: bool,
+    },
+    Submenu {
+        label: String,
+        enabled: bool,
+        items: Vec<PageMenuItem>,
+    },
+    Separator,
+}
+
+impl PageMenuItem {
+    /// Whether choosing it does anything: a command that is enabled.
+    pub fn is_actionable(&self) -> bool {
+        matches!(self, Self::Command { enabled: true, .. })
+    }
+}
+
+/// A menu label as shown: CEF's `&` marks the key for a row, `&&` a real one.
+pub fn menu_label(label: &str) -> String {
+    let mut shown = String::with_capacity(label.len());
+    let mut chars = label.chars();
+    while let Some(c) = chars.next() {
+        if c == '&' {
+            if let Some(next) = chars.next() {
+                shown.push(next);
+            }
+        } else {
+            shown.push(c);
+        }
+    }
+    shown
+}
+
 /// How many commands one menu can have. CEF sets aside this many ids.
 pub const MAX_MENU_COMMAND: u32 = 2000;
 
@@ -387,6 +444,14 @@ pub fn is_at_host(url: &str, host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_label_loses_its_key_marks_but_not_its_ampersands() {
+        assert_eq!(menu_label("&Back"), "Back");
+        assert_eq!(menu_label("Tom && Jerry"), "Tom & Jerry");
+        assert_eq!(menu_label("Search for “a&&b”"), "Search for “a&b”");
+        assert_eq!(menu_label("trailing&"), "trailing");
+    }
 
     #[test]
     fn a_quarantine_value_reads_like_a_browser_s() {

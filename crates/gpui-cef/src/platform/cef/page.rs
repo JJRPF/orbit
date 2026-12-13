@@ -23,8 +23,8 @@ use super::shared::Shared;
 use crate::{
     ClientCertificate, ContextMenuBuilder, ContextTarget, CrashKind, DialogKind, Disposition,
     DownloadAction, DownloadState, DownloadUpdate, FindResult, MediaKind, MenuEntry, NativeCommand,
-    PageAnswer, PageRequest, PageSecurity, RuntimeEvent, SiteCertificate, WebviewEvent,
-    MAX_MENU_COMMAND,
+    PageAnswer, PageMenu, PageMenuItem, PageRequest, PageSecurity, RuntimeEvent, SiteCertificate,
+    WebviewEvent, MAX_MENU_COMMAND,
 };
 
 /// The first id CEF leaves to applications (`MENU_ID_USER_FIRST`).
@@ -133,6 +133,8 @@ pub(crate) struct PageState {
     context_menu: Option<ContextMenuBuilder>,
     /// What the menu on screen was opened on.
     context_target: RefCell<Option<ContextTarget>>,
+    /// The menu the application is drawing, and how to answer it.
+    open_menu: RefCell<Option<(u64, RunContextMenuCallback)>>,
     find: Cell<FindResult>,
     download_dir: PathBuf,
     /// Whether the page lives in an ephemeral request context.
@@ -165,6 +167,7 @@ impl PageState {
             next_id: Cell::new(1),
             context_menu,
             context_target: RefCell::new(None),
+            open_menu: RefCell::new(None),
             find: Cell::new(FindResult::default()),
             download_dir,
             private,
@@ -281,6 +284,54 @@ impl PageState {
             ask.callback.cancel();
         }
         self.cancel_matching(|_| true);
+        self.answer_menu(None, None);
+    }
+
+    /// Hands CEF's menu to the application to draw, turning down one that
+    /// was still open.
+    fn show_menu(
+        &self,
+        items: Vec<PageMenuItem>,
+        position: gpui::Point<gpui::Pixels>,
+        callback: RunContextMenuCallback,
+    ) {
+        self.answer_menu(None, None);
+        let id = self.next_id();
+        *self.open_menu.borrow_mut() = Some((id, callback));
+        self.shared.push_event(WebviewEvent::ContextMenu(PageMenu {
+            id,
+            position,
+            items,
+        }));
+    }
+
+    /// Whether the application is drawing a menu for the page.
+    pub(crate) fn has_open_menu(&self) -> bool {
+        self.open_menu.borrow().is_some()
+    }
+
+    /// Runs `command` from menu `id`, or with none closes it. `None` for `id`
+    /// answers whichever menu is open. A menu already answered is ignored:
+    /// says whether this one was answered.
+    pub(crate) fn answer_menu(&self, id: Option<u64>, command: Option<i32>) -> bool {
+        let callback = {
+            let mut open = self.open_menu.borrow_mut();
+            if !open
+                .as_ref()
+                .is_some_and(|(open, _)| id.is_none_or(|id| id == *open))
+            {
+                return false;
+            }
+            open.take().map(|(_, callback)| callback)
+        };
+        // Outside the borrow: CEF runs the command straight away, back here.
+        if let Some(callback) = callback {
+            match command {
+                Some(command) => callback.cont(command, EventFlags::default()),
+                None => callback.cancel(),
+            }
+        }
+        true
     }
 
     /// Turns down sign-ins and certificate requests, whose network request
@@ -658,6 +709,69 @@ fn add_entries(model: &mut MenuModel, entries: &[MenuEntry], first_free: &mut i3
     }
 }
 
+/// CEF's menu as it stands, for the application to draw.
+fn menu_items(model: &MenuModel) -> Vec<PageMenuItem> {
+    let mut items: Vec<PageMenuItem> = Vec::new();
+    for index in 0..model.count() {
+        if model.is_visible_at(index) == 0 {
+            continue;
+        }
+        let label = || crate::menu_label(&text(&model.label_at(index)));
+        let enabled = model.is_enabled_at(index) != 0;
+        let item = match model.type_at(index) {
+            MenuItemType::SEPARATOR => {
+                // Never two in a row, nor one first.
+                if items
+                    .last()
+                    .is_none_or(|last| *last == PageMenuItem::Separator)
+                {
+                    continue;
+                }
+                PageMenuItem::Separator
+            }
+            MenuItemType::SUBMENU => {
+                let items = model
+                    .sub_menu_at(index)
+                    .map(|submenu| menu_items(&submenu))
+                    .unwrap_or_default();
+                if items.is_empty() {
+                    continue;
+                }
+                PageMenuItem::Submenu {
+                    label: label(),
+                    enabled,
+                    items,
+                }
+            }
+            MenuItemType::COMMAND | MenuItemType::CHECK | MenuItemType::RADIO => {
+                PageMenuItem::Command {
+                    command: model.command_id_at(index),
+                    label: label(),
+                    enabled,
+                    checked: model.is_checked_at(index) != 0,
+                }
+            }
+            _ => continue,
+        };
+        items.push(item);
+    }
+    if items.last() == Some(&PageMenuItem::Separator) {
+        items.pop();
+    }
+    items
+}
+
+/// The editing command a menu row is, when it is one that has to go through
+/// the desktop's clipboard rather than Chromium's own.
+pub(crate) fn clipboard_command(id: i32) -> Option<crate::EditCommand> {
+    match id {
+        MENU_CUT => Some(crate::EditCommand::Cut),
+        MENU_COPY => Some(crate::EditCommand::Copy),
+        MENU_PASTE => Some(crate::EditCommand::Paste),
+        _ => None,
+    }
+}
+
 // CEF's `cef_menu_id_t`.
 const MENU_BACK: i32 = 100;
 const MENU_FORWARD: i32 = 101;
@@ -782,6 +896,37 @@ wrap_context_menu_handler! {
             let mut first_free = MENU_USER_FIRST + MAX_MENU_COMMAND as i32;
             add_entries(model, &entries, &mut first_free);
             disable_impossible(model, browser, params);
+        }
+
+        /// Off the Mac, an off-screen page has no menu of its own to show:
+        /// the application draws it instead (see [`WebviewEvent::ContextMenu`]).
+        fn run_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut cef::Frame>,
+            params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+            callback: Option<&mut RunContextMenuCallback>,
+        ) -> ::std::os::raw::c_int {
+            if cfg!(target_os = "macos") || self.page.shared.is_windowed() {
+                return 0;
+            }
+            let (Some(params), Some(model), Some(callback)) = (params, model, callback) else {
+                return 0;
+            };
+            let items = menu_items(model);
+            if items.is_empty() {
+                callback.cancel();
+                return 1;
+            }
+            let scale = self.page.shared.view_scale();
+            let origin = self.page.shared.bounds().origin;
+            let position = gpui::point(
+                origin.x + gpui::px(params.xcoord() as f32 / scale),
+                origin.y + gpui::px(params.ycoord() as f32 / scale),
+            );
+            self.page.show_menu(items, position, callback.clone());
+            1
         }
 
         fn on_context_menu_command(

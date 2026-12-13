@@ -117,6 +117,8 @@ pub struct LittleWindow {
     placement: Option<Placement>,
     /// The save that is on its way.
     saving: Option<Task<()>>,
+    /// The page's right-click menu, where Orbit draws it (off the Mac).
+    page_menu: Option<Entity<super::page_menu::PageMenuView>>,
     _watching: [Subscription; 2],
 }
 
@@ -410,6 +412,7 @@ impl LittleWindow {
             kept,
             placement: Some(session::placement_of(window, cx)),
             saving: None,
+            page_menu: None,
         };
         this.save_session(cx);
         // Dev tool: ORBIT_DEV_TEAR_OFF=back puts a tab that was taken out of
@@ -590,6 +593,14 @@ impl LittleWindow {
                     browser.adopt_from(NO_TAB, profile, popup, &url, disposition, window, cx)
                 });
             }
+            WebviewEvent::ContextMenu(menu) => super::page_menu::show(
+                self,
+                |this: &mut Self| &mut this.page_menu,
+                webview.clone(),
+                menu.clone(),
+                window,
+                cx,
+            ),
             WebviewEvent::ContextCommand { command, target } => {
                 let (command, target) = (*command, target.clone());
                 let page = Some(webview.clone());
@@ -842,6 +853,7 @@ impl Render for LittleWindow {
                         .child(self.webview.clone()),
                 )
             })
+            .children(self.page_menu.clone())
     }
 }
 
