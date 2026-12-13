@@ -583,6 +583,16 @@ pub fn overlay_kind() -> gpui::WindowKind {
     floating_kind()
 }
 
+/// Whether an extension's popup is drawn inside the browser window, as a
+/// popover under its button, rather than in a window of its own. Wayland
+/// cannot put a window under a button, a compositor treats a window of its own
+/// as an app's (Omarchy gives every floating one a title bar), and a desktop
+/// whose focus follows the pointer takes the focus back from it, which closes
+/// it, as soon as the pointer moves. Pages are drawn off-screen there anyway.
+pub fn popups_in_window() -> bool {
+    cfg!(target_os = "linux")
+}
+
 /// A little window that stays in front of the one it came from. A tiling
 /// compositor floats a window that has a parent.
 pub fn floating_kind() -> gpui::WindowKind {
