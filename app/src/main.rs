@@ -538,7 +538,7 @@ fn finish_launch(
         }
         None => log::error!("could not make a private window's store"),
     });
-    cx.on_action(|_: &MakeDefaultBrowser, cx| system::make_default_browser(cx));
+    cx.on_action(|_: &MakeDefaultBrowser, cx| system::make_default_browser(cx).detach());
     cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
@@ -699,6 +699,16 @@ fn main() {
     // moment the closure returns, taking the process with it.
     let cef = runtime.clone();
     let arrivals = Arrivals::default();
+    // macOS hands over the addresses that launched the app as events; on
+    // Linux they are only on the command line (`orbit-browser %U` from the
+    // desktop entry, or a link another app opens with the default browser).
+    #[cfg(target_os = "linux")]
+    arrivals.arrive(
+        std::env::args()
+            .skip(1)
+            .filter(|arg| !arg.starts_with('-'))
+            .collect(),
+    );
     listening_for_urls(gpui_platform::application(), arrivals.clone())
         .with_assets(Assets)
         .run(move |cx| {

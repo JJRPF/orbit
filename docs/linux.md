@@ -9,6 +9,50 @@ scripts/linux-bundle.sh --release --archive   # release build and target/orbit-l
 target/bundle-linux/orbit-browser
 ```
 
+## Installing
+
+A release archive (or `target/orbit-linux-<arch>.tar.gz`) unpacks to `orbit/`;
+its installer does the rest:
+
+```sh
+tar -xzf orbit-linux-aarch64.tar.gz
+orbit/install.sh --default
+```
+
+From a checkout, `scripts/linux-install.sh` installs `target/bundle-linux`, or
+the bundle or archive it is given. Run it as yourself; it asks `sudo` for the
+parts that need root. It:
+
+- copies the bundle to **`/opt/orbit`**, owned by root and writable by no one
+  else. 1Password's browser check refuses a browser binary the user can write
+  to (`BrowserProcessVerification(BinaryPermissions)`), so a copy in your home
+  folder does not get passkeys and fill from it;
+- links `orbit-browser` and `orbit` into `/usr/local/bin`;
+- installs the desktop entry `com.browsewithorbit.app.desktop` (named for the
+  windows' app id, with the web MIME types and `x-scheme-handler/http(s)`) and
+  the icon under `/usr/local/share`;
+- adds `orbit-browser` to `/etc/1password/custom_allowed_browsers` when
+  1Password is installed (restart 1Password after the first install);
+- with `--default`, makes Orbit the default browser with `xdg-settings`. Make
+  Default in Orbit's settings does the same.
+
+`--prefix`, `--bindir` and `--datadir` put it elsewhere, and `--dry-run`
+prints what it would do.
+
+**Updating** is the same command with the newer bundle or archive: the new
+copy goes beside the old one and is swapped in, so a failed copy leaves the
+old one working. Quit Orbit and open it again afterwards. The installed copy
+keeps its installer, so `/opt/orbit/install.sh <archive>` works too.
+
+**Uninstalling:** `/opt/orbit/install.sh --uninstall` (with Orbit quit)
+removes `/opt/orbit`, the links, the desktop entry, the icon and the
+1Password line. The profile stays in `~/.local/share/orbit-browser` and the
+logs in `~/.local/state/orbit-browser`; delete those too to remove everything.
+If Orbit was the default browser, pick another
+(`xdg-settings set default-web-browser firefox.desktop`).
+
+## Building
+
 CEF is downloaded into `$CEF_PATH` (default `~/.local/share/cef`) on the first
 build, as on macOS. The bundle is `orbit-browser`, its helper
 `orbit-browser_helper`, `orbit`, `libcef.so` and CEF's data files in one folder;
@@ -38,7 +82,7 @@ the binaries find `libcef.so` through an `$ORIGIN` rpath.
 
 ## Not done yet
 
-Passwords (stock CEF has no password manager hooks), keychain, default browser,
-login item, updates, crash reports and the notification/screen-capture
+Passwords (stock CEF has no password manager hooks), keychain, login item,
+updates from inside the app, crash reports and the notification/screen-capture
 integrations are the macOS ones or stubs. Key events use X11 key codes for the
 common keys and fall back to the Windows virtual key code for the rest.

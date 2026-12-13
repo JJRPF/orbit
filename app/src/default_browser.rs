@@ -1,4 +1,5 @@
-//! Being the Mac's default browser.
+//! Being the default browser: on macOS through Launch Services, on Linux
+//! through `xdg-settings` and the installed desktop entry.
 
 #[cfg(target_os = "macos")]
 mod native {
@@ -63,7 +64,25 @@ mod native {
 #[cfg(target_os = "macos")]
 pub use native::is_default;
 
-#[cfg(not(target_os = "macos"))]
+/// The desktop entry the Linux install puts in place
+/// (`scripts/linux/com.browsewithorbit.app.desktop`), named for the app id
+/// the windows carry.
+#[cfg(target_os = "linux")]
+pub const DESKTOP_ENTRY: &str = "com.browsewithorbit.app.desktop";
+
+/// Whether `xdg-settings` names Orbit's desktop entry as the browser. With no
+/// `xdg-settings`, or no answer, it is not.
+#[cfg(target_os = "linux")]
+pub fn is_default() -> bool {
+    std::process::Command::new("xdg-settings")
+        .args(["check", "default-web-browser", DESKTOP_ENTRY])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .is_ok_and(|out| out.status.success() && out.stdout.trim_ascii() == b"yes")
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn is_default() -> bool {
     false
 }

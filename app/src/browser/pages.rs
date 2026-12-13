@@ -301,9 +301,18 @@ fn on_page_request(request: &Value, cx: &mut App) {
         ("settings", "export") => export(cx),
         ("settings", "import") => import(cx),
         ("settings" | "welcome", "default-browser") => {
-            crate::system::make_default_browser(cx);
+            let asked = crate::system::make_default_browser(cx);
             send_settings(None, cx);
             send_welcome(cx);
+            // Once the system has it, so the pages show what it says now.
+            cx.spawn(async move |cx| {
+                asked.await;
+                cx.update(|cx| {
+                    send_settings(None, cx);
+                    send_welcome(cx);
+                })
+            })
+            .detach();
         }
         ("settings", "open-at-login") => {
             let on = request["on"].as_bool().unwrap_or(false);
