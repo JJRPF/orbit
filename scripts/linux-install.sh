@@ -228,6 +228,10 @@ allow_in_1password() {
   if ((dry_run)); then
     echo "+ echo orbit-browser >> $allowlist"
   else
+    # On a line of its own, also after a last line with no newline.
+    if [[ -s $allowlist && -n "$(tail -c 1 "$allowlist")" ]]; then
+      echo | "${sudo[@]}" tee -a "$allowlist" >/dev/null
+    fi
     echo orbit-browser | "${sudo[@]}" tee -a "$allowlist" >/dev/null
     "${sudo[@]}" chmod 644 "$allowlist"
   fi
@@ -271,7 +275,11 @@ remove() {
   done
   as_root rm -f "$entry" "$icon"
   refresh_caches
-  if [[ -f $allowlist ]] && grep -qx orbit-browser "$allowlist"; then
+  # The list names the program, not the copy: while another one is
+  # installed in the usual place, it stays.
+  local other=0
+  [[ $prefix != /opt/orbit && -x /opt/orbit/orbit-browser ]] && other=1
+  if ((!other)) && [[ -f $allowlist ]] && grep -qx orbit-browser "$allowlist"; then
     if ((dry_run)); then
       echo "+ sed -i '/^orbit-browser\$/d' $allowlist"
     else
