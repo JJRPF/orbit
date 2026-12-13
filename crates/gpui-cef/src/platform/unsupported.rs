@@ -252,6 +252,9 @@ impl Webview {
         Vec::new()
     }
 
+    /// Menus are never drawn by the application on this backend.
+    pub fn answer_context_menu(&self, _id: u64, _command: Option<i32>) {}
+
     /// Not supported on this backend.
     pub fn answer_page_request(&self, _id: u64, _answer: crate::PageAnswer) {}
 

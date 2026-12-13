@@ -93,11 +93,11 @@ pub fn parse_keystroke(
 
 pub use options::{CookieSpec, Engine, RuntimeOptions, SameSite, WebviewOptions};
 pub use page::{
-    is_at_host, is_browser_url, quarantine_value, unique_download_path, without_bidi_controls,
-    ClientCertificate, ContextMenuBuilder, ContextTarget, CrashKind, DialogKind, Disposition,
-    DownloadAction, DownloadState, DownloadUpdate, FindResult, MediaKind, MenuEntry, NativeCommand,
-    PageAnswer, PageRequest, PageSecurity, PasswordAnswer, PasswordPrompt, PopupId, RuntimeEvent,
-    SiteCertificate, MAX_MENU_COMMAND,
+    is_at_host, is_browser_url, menu_label, quarantine_value, unique_download_path,
+    without_bidi_controls, ClientCertificate, ContextMenuBuilder, ContextTarget, CrashKind,
+    DialogKind, Disposition, DownloadAction, DownloadState, DownloadUpdate, FindResult, MediaKind,
+    MenuEntry, NativeCommand, PageAnswer, PageMenu, PageMenuItem, PageRequest, PageSecurity,
+    PasswordAnswer, PasswordPrompt, PopupId, RuntimeEvent, SiteCertificate, MAX_MENU_COMMAND,
 };
 pub use panics::guard;
 pub use platform::{
@@ -232,6 +232,10 @@ pub enum WebviewEvent {
     Crashed(CrashKind),
     /// The page went fullscreen, or came back. Take the whole window for it.
     Fullscreen(bool),
+    /// The page wants its right-click menu shown, and CEF has no way to
+    /// show it: draw it, and answer with `Webview::answer_context_menu`.
+    /// Only off the Mac; there CEF shows its own.
+    ContextMenu(PageMenu),
     /// A row of the right-click menu was chosen.
     ContextCommand { command: u32, target: ContextTarget },
     /// The page is asking to be closed: `window.close()`.
