@@ -1401,9 +1401,20 @@ impl Webview {
 
     /// Answers the right-click menu `id` (see
     /// [`crate::WebviewEvent::ContextMenu`]) with the command chosen, or with
-    /// none to close it. One already answered is ignored.
-    pub fn answer_context_menu(&self, id: u64, command: Option<i32>) {
-        self.page.answer_menu(Some(id), command);
+    /// none to close it. One already answered is ignored. Cut, copy and
+    /// paste go through [`Self::edit`], so they reach the desktop's
+    /// clipboard, which `cx` is for.
+    pub fn answer_context_menu(&self, id: u64, command: Option<i32>, cx: &gpui::App) {
+        let edit = command.and_then(page::clipboard_command);
+        if !self
+            .page
+            .answer_menu(Some(id), if edit.is_some() { None } else { command })
+        {
+            return;
+        }
+        if let Some(edit) = edit {
+            self.edit(edit, cx);
+        }
     }
 
     /// Answers request `id` (see [`Self::page_requests`]).

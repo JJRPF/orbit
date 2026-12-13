@@ -100,7 +100,7 @@ impl PageMenuView {
     fn close(&mut self, command: Option<i32>, cx: &mut Context<Self>) {
         self.webview
             .read(cx)
-            .answer_context_menu(self.menu.id, command);
+            .answer_context_menu(self.menu.id, command, cx);
         cx.emit(Closed);
     }
 

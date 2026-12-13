@@ -311,15 +311,16 @@ impl PageState {
     }
 
     /// Runs `command` from menu `id`, or with none closes it. `None` for `id`
-    /// answers whichever menu is open. A menu already answered is ignored.
-    pub(crate) fn answer_menu(&self, id: Option<u64>, command: Option<i32>) {
+    /// answers whichever menu is open. A menu already answered is ignored:
+    /// says whether this one was answered.
+    pub(crate) fn answer_menu(&self, id: Option<u64>, command: Option<i32>) -> bool {
         let callback = {
             let mut open = self.open_menu.borrow_mut();
             if !open
                 .as_ref()
                 .is_some_and(|(open, _)| id.is_none_or(|id| id == *open))
             {
-                return;
+                return false;
             }
             open.take().map(|(_, callback)| callback)
         };
@@ -330,6 +331,7 @@ impl PageState {
                 None => callback.cancel(),
             }
         }
+        true
     }
 
     /// Turns down sign-ins and certificate requests, whose network request
@@ -757,6 +759,17 @@ fn menu_items(model: &MenuModel) -> Vec<PageMenuItem> {
         items.pop();
     }
     items
+}
+
+/// The editing command a menu row is, when it is one that has to go through
+/// the desktop's clipboard rather than Chromium's own.
+pub(crate) fn clipboard_command(id: i32) -> Option<crate::EditCommand> {
+    match id {
+        MENU_CUT => Some(crate::EditCommand::Cut),
+        MENU_COPY => Some(crate::EditCommand::Copy),
+        MENU_PASTE => Some(crate::EditCommand::Paste),
+        _ => None,
+    }
 }
 
 // CEF's `cef_menu_id_t`.
