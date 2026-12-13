@@ -151,6 +151,12 @@ install_bundle() {
   as_root cp -R --no-preserve=ownership,timestamps "$source" "$prefix.new"
   # Chromium makes this on a run from a writable folder; it is the user's.
   as_root rm -rf "$prefix.new/extensions"
+  # A dev bundle's (or an older archive's) libcef.so still has CEF's debug
+  # info, 2.4 GB that nothing installed reads.
+  if command -v strip >/dev/null && command -v readelf >/dev/null &&
+    readelf -S "$source/libcef.so" | grep -q '\.debug_info'; then
+    as_root strip --strip-unneeded "$prefix.new/libcef.so"
+  fi
   as_root cp "${BASH_SOURCE[0]}" "$prefix.new/install.sh"
   as_root chown -R root:root "$prefix.new"
   as_root chmod -R u+rwX,go+rX,go-w "$prefix.new"

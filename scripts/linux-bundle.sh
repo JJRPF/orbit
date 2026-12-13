@@ -44,6 +44,11 @@ for binary in orbit-browser orbit-browser_helper orbit; do
 done
 
 cp "$cef_dir"/libcef.so "$cef_dir"/icudtl.dat "$cef_dir"/v8_context_snapshot.bin "$out/"
+# CEF's libcef.so comes with its debug info: 2.4 GB of a 2.7 GB bundle, and
+# 280 MB without. A release goes without; nothing on Linux reads it.
+if [[ $profile == release ]]; then
+  strip --strip-unneeded "$out/libcef.so"
+fi
 cp "$cef_dir"/*.pak "$out/"
 cp -r "$cef_dir"/locales "$out/"
 for optional in libvk_swiftshader.so libvulkan.so.1 vk_swiftshader_icd.json libEGL.so libGLESv2.so; do
