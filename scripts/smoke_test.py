@@ -3,10 +3,11 @@
 
 The app starts with a throwaway HOME and Downloads folder, a local test site
 is served, and each check below visits it. Standard library only, so it runs
-on any Mac with no setup:
+on any Mac with no setup, and on Linux with a display (X11 or Wayland):
 
     python3 scripts/smoke_test.py                   # the dev bundle
     python3 scripts/smoke_test.py --bundle PATH.app --out DIR
+    python3 scripts/smoke_test.py --bundle target/bundle-linux   # Linux
     python3 scripts/smoke_test.py --list
     python3 scripts/smoke_test.py --skip mailto     # mailto opens your Mail
 
@@ -474,10 +475,11 @@ EXTENSION_APIS = ["history", "bookmarks", "downloads", "sessions", "topSites"]
 EXTENSION_WORKER = "orbit-smoke-worker.js"
 
 
-def write_test_extension(home):
-    """Leaves an extension where Orbit looks for installed ones, in the fake
-    HOME, asking for the APIs the audit tried from a real one."""
-    folder = home / SUPPORT_DIR / EXTENSIONS_DIR / "smoke"
+def write_test_extension(profile):
+    """Leaves an extension where Orbit looks for installed ones, in the
+    profile in the fake HOME, asking for the APIs the audit tried from a
+    real one."""
+    folder = profile / EXTENSIONS_DIR / "smoke"
     folder.mkdir(parents=True)
     manifest = {
         "manifest_version": 3,
@@ -603,6 +605,13 @@ class TestSite:
 # app/src/prefs.rs and app/src/settings.rs.
 
 SUPPORT_DIR = "Library/Application Support/Orbit Browser"
+# The same on Linux, under HOME as the XDG variables are set for it:
+# `profile_dir_in` in app/src/brand.rs.
+LINUX_DATA_DIR = ".local/share"
+LINUX_SUPPORT_DIR = LINUX_DATA_DIR + "/orbit-browser"
+LINUX_STATE_DIR = ".local/state"
+# What scripts/linux-bundle.sh puts in a Linux bundle, beside libcef.so.
+LINUX_EXECUTABLE = "orbit-browser"
 EXTENSIONS_DIR = "Extensions"
 SESSION_FILE = "session.json"
 PREFS_FILE = "ui-preferences.json"
@@ -1403,6 +1412,8 @@ def check_chrome_pages(ctx):
 def check_url_handler(ctx):
     if not ctx.app:
         raise Unavailable("an attached browser has no bundle")
+    if not is_mac_bundle(ctx.app.bundle):
+        raise Unavailable("a Linux bundle offers itself through a .desktop file, which it has none of yet")
     with open(ctx.app.bundle / "Contents/Info.plist", "rb") as file:
         schemes = url_schemes(plistlib.load(file))
     missing = [scheme for scheme in ("http", "https") if scheme not in schemes]
@@ -2589,13 +2600,34 @@ def tail(path, lines=40):
     return "\n".join(text.splitlines()[-lines:]) or f"({path} is empty)"
 
 
+def is_mac_bundle(bundle):
+    return (pathlib.Path(bundle) / "Contents/Info.plist").is_file()
+
+
+def is_linux_bundle(bundle):
+    """A folder as scripts/linux-bundle.sh makes it: the browser beside
+    libcef.so."""
+    bundle = pathlib.Path(bundle)
+    return (bundle / LINUX_EXECUTABLE).is_file() and (bundle / "libcef.so").is_file()
+
+
+def default_bundle():
+    if sys.platform == "darwin":
+        return ROOT / "target/bundle/orbit-browser.app"
+    return ROOT / "target/bundle-linux"
+
+
 def bundle_executable(bundle):
+    if not is_mac_bundle(bundle):
+        return bundle / LINUX_EXECUTABLE
     with open(bundle / "Contents/Info.plist", "rb") as file:
         name = plistlib.load(file)["CFBundleExecutable"]
     return bundle / "Contents/MacOS" / name
 
 
 def bundle_has_codecs(bundle):
+    if not is_mac_bundle(bundle):
+        return (bundle / "orbit-cef-build.json").exists()
     framework = bundle / "Contents/Frameworks/Chromium Embedded Framework.framework"
     return (framework / "Resources/orbit-cef-build.json").exists()
 
@@ -2614,16 +2646,20 @@ def end_group(process, how):
         pass
 
 
+def run_tool(arguments, timeout=20):
+    """What a command printed, errors included, stripped. Empty when it had
+    nothing to say."""
+    try:
+        done = subprocess.run(arguments, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"{arguments[0]} did not run: {error}"
+    return (done.stdout + done.stderr).strip()
+
+
 def run_osascript(arguments, timeout=20):
     """What osascript printed, errors included. Empty when it had nothing to
     say, which for AppleScript is success."""
-    try:
-        done = subprocess.run(
-            ["osascript", *arguments], capture_output=True, text=True, timeout=timeout
-        )
-    except (OSError, subprocess.SubprocessError) as error:
-        return f"osascript did not run: {error}"
-    return (done.stdout + done.stderr).strip()
+    return run_tool(["osascript", *arguments], timeout)
 
 
 class App:
@@ -2638,13 +2674,22 @@ class App:
         self.downloads.mkdir()
         home = scratch / "home"
         home.mkdir()
-        write_test_extension(home)
+        self.linux = not is_mac_bundle(self.bundle)
+        self.profile = home / (LINUX_SUPPORT_DIR if self.linux else SUPPORT_DIR)
+        write_test_extension(self.profile)
         # The welcome page would take the front and hide the tab under test.
-        self.profile = home / SUPPORT_DIR
-        self.profile.mkdir(parents=True, exist_ok=True)
         (self.profile / SETTINGS_FILE).write_text('{"onboarded": true}')
+        # On Linux the profile and logs follow XDG, which may be set to the
+        # real ones: point every one of them into the fake HOME.
+        xdg = {
+            "XDG_DATA_HOME": str(home / LINUX_DATA_DIR),
+            "XDG_STATE_HOME": str(home / LINUX_STATE_DIR),
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+        }
         self.environment = dict(
             os.environ,
+            **(xdg if self.linux else {}),
             HOME=str(home),
             ORBIT_DEV_BACKGROUND="1",
             # What `command` sends is only taken with this.
@@ -2655,6 +2700,9 @@ class App:
             RUST_LOG=os.environ.get("RUST_LOG", "info"),
             RUST_BACKTRACE="1",
         )
+        if self.linux:
+            # No screen to capture in CI: the page's last frame instead.
+            self.environment["GPUI_CEF_DUMP_FRAMES"] = str(out)
         self.log = open(out / "app.log", "wb")
         self.launches = 0
         self.launch(port)
@@ -2696,6 +2744,8 @@ class App:
         (`on_app_quit` in app/src/main.rs). SIGTERM would not: nothing in
         Orbit catches it. By process id, so no other Orbit can be meant.
         Returns how it asked, and what went wrong if it could not."""
+        if self.linux:
+            return self.press_quit()
         how = "NSRunningApplication terminate"
         if sys.platform != "darwin":
             return how, "this is not macOS"
@@ -2712,6 +2762,30 @@ class App:
         if second == "":
             return "an AppleScript quit", None
         return how, f"{answer or 'no answer'}; then AppleScript: {second}"
+
+    def press_quit(self):
+        """Linux has no Dock: a user presses Ctrl+Q, the Quit action, in one
+        of the app's windows. Hyprland is told to send it to the app's
+        window by process id; on X11 (CI's Xvfb), xdotool focuses the app's
+        window, found by its _NET_WM_PID, and presses it."""
+        pid = self.process.pid
+        if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") and shutil.which("hyprctl"):
+            how = "Ctrl+Q through hyprctl sendshortcut"
+            said = run_tool(["hyprctl", "dispatch", "sendshortcut", f"CTRL,Q,pid:{pid}"])
+            return how, None if said == "ok" else said or "no answer"
+        how = "Ctrl+Q through xdotool"
+        if os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY"):
+            return how, "no X11 display, and no compositor this can press keys through"
+        if not shutil.which("xdotool"):
+            return how, "xdotool is not installed"
+        windows = run_tool(["xdotool", "search", "--pid", str(pid)]).split()
+        windows = [window for window in windows if window.isdigit()]
+        if not windows:
+            return how, f"no X11 window has the app's pid {pid}"
+        said = run_tool(
+            ["xdotool", "windowfocus", "--sync", windows[-1], "key", "--clearmodifiers", "ctrl+q"]
+        )
+        return how, said or None
 
     def wait_exit(self, timeout):
         """Whether the app left by itself in time."""
@@ -2750,6 +2824,10 @@ class App:
 
     def collect_diagnostics(self):
         """macOS writes crash reports to the real home, which the app never saw."""
+        if self.linux:
+            # The frame GPUI_CEF_DUMP_FRAMES left in --out is the picture;
+            # a core dump stays with systemd-coredump, if it is there.
+            return
         reports = pathlib.Path.home() / "Library/Logs/DiagnosticReports"
         for report_file in reports.glob("orbit-browser*"):
             if report_file.stat().st_mtime >= self.started:
@@ -2802,8 +2880,8 @@ def parse_arguments(argv):
     parser.add_argument(
         "--bundle",
         type=pathlib.Path,
-        default=ROOT / "target/bundle/orbit-browser.app",
-        help="the .app to test (default: the dev bundle)",
+        default=default_bundle(),
+        help="the .app, or on Linux the bundle folder, to test (default: the dev bundle)",
     )
     parser.add_argument(
         "--out",
@@ -2873,7 +2951,7 @@ def main(argv=None):
                 return exit_status(rows)
 
             bundle = arguments.bundle
-            if not (bundle / "Contents/Info.plist").is_file():
+            if not (is_mac_bundle(bundle) or is_linux_bundle(bundle)):
                 return startup_failure(f"{bundle} is not a bundle, build it first", out)
             if screen_is_locked():
                 return startup_failure(
