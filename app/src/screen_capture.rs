@@ -1,6 +1,9 @@
 //! What macOS has to offer for sharing: screens, windows and small pictures of
 //! them. What this reports is shown in the picker, and the id of what was
 //! picked goes to Chromium, which does the capturing itself.
+//!
+//! Off the Mac nothing lists sources yet, so most of it goes unused there.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 /// Windows smaller than this are palettes and helpers, not something to share.
 const MIN_WINDOW_WIDTH: f64 = 120.;

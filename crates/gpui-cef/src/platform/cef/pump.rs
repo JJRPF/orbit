@@ -167,6 +167,7 @@ pub(crate) fn set_app(cx: AsyncApp) {
 enum Quit {
     Running,
     /// Every browser has been told to close; waiting for them to finish.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Closing {
         since: f64,
     },
@@ -185,6 +186,7 @@ const QUIT_TIMEOUT: f64 = 3.;
 /// `applicationWillTerminate`, without returning to `main`, so `cef_shutdown`
 /// there would never run. Cookies and history would then not be flushed, and
 /// the profile lock would stay behind.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn begin_quit(finished: fn()) {
     QUIT_FINISHED.with(|slot| slot.set(Some(finished)));
     QUIT.with(|quit| {
@@ -574,9 +576,7 @@ fn tick_off_screen(view: &View) {
                     // already be zoomed for this one (see `settle_zoom`).
                     // Adding the difference then zooms it a whole scale too
                     // far, and that is what is remembered next time.
-                    if let Some(zoomed) =
-                        super::zoom_after_scale_change(level, before, now)
-                    {
+                    if let Some(zoomed) = super::zoom_after_scale_change(level, before, now) {
                         host.set_zoom_level(zoomed);
                         log::debug!(
                             target: "perf",

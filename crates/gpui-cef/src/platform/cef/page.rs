@@ -1152,6 +1152,7 @@ fn ensure_quarantined(path: &Path) {
 
 /// The app's name, from the bundle it runs in: `Orbit Browser` for
 /// `/Applications/Orbit Browser.app/Contents/MacOS/...`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn app_name() -> String {
     std::env::current_exe()
         .ok()

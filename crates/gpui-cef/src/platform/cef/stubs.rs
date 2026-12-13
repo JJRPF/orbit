@@ -24,6 +24,7 @@ pub(crate) mod copy {
 
     pub(crate) struct SurfaceCopier;
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     impl SurfaceCopier {
         pub(crate) fn new() -> Result<Self, String> {
             Err("shared textures are not used on Linux".into())

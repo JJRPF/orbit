@@ -1817,7 +1817,7 @@ impl BrowserWindow {
         if pinned {
             self.save_spaces(cx);
             self.show_toast(
-                &format!(
+                format!(
                     "Removed. {} brings it back.",
                     crate::style::shortcut_hint("⌘Z")
                 ),
@@ -3252,7 +3252,7 @@ impl BrowserWindow {
                 "x",
                 "Close",
                 0xff5f57ff,
-                |window, cx| crate::close_window(window, cx),
+                crate::close_window,
             ))
             .child(control(
                 "minimize-window",
