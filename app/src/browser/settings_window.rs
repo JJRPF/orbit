@@ -145,7 +145,7 @@ impl SettingsWindow {
     }
 
     fn edit(&self, command: EditCommand, cx: &App) {
-        self.page.read(cx).edit(command);
+        self.page.read(cx).edit(command, cx);
     }
 }
 
