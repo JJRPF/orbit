@@ -114,7 +114,11 @@ mod platform {
             return Ok(());
         }
         let status = std::process::Command::new("xdg-settings")
-            .args(["set", "default-web-browser", crate::default_browser::DESKTOP_ENTRY])
+            .args([
+                "set",
+                "default-web-browser",
+                crate::default_browser::DESKTOP_ENTRY,
+            ])
             .stdin(std::process::Stdio::null())
             .status()
             .map_err(|error| {
