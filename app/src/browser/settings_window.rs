@@ -78,6 +78,9 @@ pub(super) fn show(url: String, around: Option<(Bounds<Pixels>, Option<DisplayId
         window.on_window_should_close(cx, crate::ask_before_closing_the_last);
         let options = gpui_cef::WebviewOptions {
             corner_radius: 0.,
+            // Chromium remembers a page's zoom per site, for good: an older
+            // build left Settings' at twice its size.
+            fixed_zoom: cfg!(not(target_os = "macos")),
             ..BrowserWindow::page_options(&url)
         };
         let page = cx.new(|cx| Webview::new(window, cx, options));
