@@ -36,6 +36,27 @@ the binaries find `libcef.so` through an `$ORIGIN` rpath.
   page's latest frame to `<folder>/page.png`, for checking a page when the
   screen cannot be captured.
 
+## Password managers
+
+Password managers' extensions talk to their desktop apps through native
+messaging. The apps register only with the browsers they know, so at startup
+Orbit copies their registrations (1Password, Bitwarden) into
+`NativeMessagingHosts` in its profile, from the first of
+`$XDG_CONFIG_HOME/{google-chrome,chromium,BraveSoftware/Brave-Browser,microsoft-edge}/NativeMessagingHosts`,
+`/etc/opt/chrome/native-messaging-hosts` and
+`/etc/chromium/native-messaging-hosts` that has one.
+
+1Password on Linux also checks which browser is calling, and talks only to one
+it trusts:
+
+- **Install Orbit root-owned**, for example in `/opt/orbit` (`sudo cp -a
+  target/bundle-linux /opt/orbit`, then `sudo chown -R root:root /opt/orbit`).
+  1Password refuses a browser binary the user could change, so one run from
+  the build folder is not trusted.
+- **List it** in `/etc/1password/custom_allowed_browsers`, one process name a
+  line (`orbit-browser`), root-owned and not writable by others, then restart
+  1Password.
+
 ## Not done yet
 
 Passwords (stock CEF has no password manager hooks), keychain, default browser,
