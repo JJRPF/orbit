@@ -1,19 +1,19 @@
-//! What Orbit asks of macOS itself.
+//! What Orbit asks of the system itself.
 
-use gpui::App;
+use gpui::{App, Task};
 
-/// Asks macOS to send web links to Orbit. macOS shows its own confirmation,
-/// so it can take a moment, and is not done from the main thread.
-pub fn make_default_browser(cx: &App) {
-    cx.background_executor()
-        .spawn(async {
-            for scheme in [c"http", c"https"] {
-                if let Err(status) = platform::set_default_handler(scheme) {
-                    log::error!("could not make Orbit the default browser: {status}");
-                }
+/// Asks the system to send web links to Orbit. macOS shows its own
+/// confirmation, so it can take a moment, and is not done from the main
+/// thread; on Linux it is `xdg-settings`, a process of its own. The task ends
+/// once the system has been asked.
+pub fn make_default_browser(cx: &App) -> Task<()> {
+    cx.background_executor().spawn(async {
+        for scheme in [c"http", c"https"] {
+            if let Err(status) = platform::set_default_handler(scheme) {
+                log::error!("could not make Orbit the default browser: {status}");
             }
-        })
-        .detach();
+        }
+    })
 }
 
 /// The name of the app that opens `url`, if one does.
@@ -103,7 +103,48 @@ mod platform {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+mod platform {
+    use std::ffi::CStr;
+
+    /// `xdg-settings` sets http and https (and text/html) together, so the
+    /// first scheme does it and the second has nothing left to do.
+    pub fn set_default_handler(scheme: &CStr) -> Result<(), i32> {
+        if scheme != c"http" {
+            return Ok(());
+        }
+        // With $BROWSER set (Omarchy sets it in terminals) xdg-settings
+        // refuses to change anything; what it writes is mimeapps.list either
+        // way, which is what desktops and Omarchy's launcher read.
+        let status = std::process::Command::new("xdg-settings")
+            .env_remove("BROWSER")
+            .args([
+                "set",
+                "default-web-browser",
+                crate::default_browser::DESKTOP_ENTRY,
+            ])
+            .stdin(std::process::Stdio::null())
+            .status()
+            .map_err(|error| {
+                log::error!("xdg-settings would not run: {error}");
+                -1
+            })?;
+        // Off the main thread already: the pages sent once this is done
+        // show what the system says now.
+        crate::default_browser::recheck();
+        if status.success() {
+            Ok(())
+        } else {
+            Err(status.code().unwrap_or(-1))
+        }
+    }
+
+    pub fn app_for_url(_url: &str) -> Option<String> {
+        None
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod platform {
     use std::ffi::CStr;
 

@@ -44,11 +44,24 @@ for binary in orbit-browser orbit-browser_helper orbit; do
 done
 
 cp "$cef_dir"/libcef.so "$cef_dir"/icudtl.dat "$cef_dir"/v8_context_snapshot.bin "$out/"
+# CEF's libcef.so comes with its debug info: 2.4 GB of a 2.7 GB bundle, and
+# 280 MB without. A release goes without; nothing on Linux reads it.
+if [[ $profile == release ]]; then
+  strip --strip-unneeded "$out/libcef.so"
+fi
 cp "$cef_dir"/*.pak "$out/"
 cp -r "$cef_dir"/locales "$out/"
 for optional in libvk_swiftshader.so libvulkan.so.1 vk_swiftshader_icd.json libEGL.so libGLESv2.so; do
   [[ -f "$cef_dir/$optional" ]] && cp "$cef_dir/$optional" "$out/"
 done
+
+# What `install.sh` puts in place: a release archive unpacks to orbit/ and
+# `orbit/install.sh` installs it (docs/linux.md).
+cp scripts/linux-install.sh "$out/install.sh"
+install -D -m 644 scripts/linux/com.browsewithorbit.app.desktop \
+  "$out/share/applications/com.browsewithorbit.app.desktop"
+install -D -m 644 app/assets/app-icons/mono.svg \
+  "$out/share/icons/hicolor/scalable/apps/com.browsewithorbit.app.svg"
 
 echo "bundle ready: $out/orbit-browser"
 
