@@ -17,9 +17,9 @@ mod clipboard;
 #[cfg(target_os = "macos")]
 mod copy;
 pub mod devtools_pipe;
-mod handlers;
 #[cfg(target_os = "linux")]
 mod fling;
+mod handlers;
 mod ime;
 mod input;
 mod media;
@@ -1970,13 +1970,11 @@ impl Render for Webview {
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseUpEvent, _, _| this.send_mouse_up(event)),
             )
-            .on_scroll_wheel(
-                cx.listener(|this, event: &ScrollWheelEvent, _, _cx| {
-                    #[cfg(target_os = "linux")]
-                    this.follow_touchpad(event, _cx);
-                    this.send_scroll(event);
-                }),
-            )
+            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, _cx| {
+                #[cfg(target_os = "linux")]
+                this.follow_touchpad(event, _cx);
+                this.send_scroll(event);
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.send_key_down(event, window, cx)
             }))
