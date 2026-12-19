@@ -1879,6 +1879,7 @@ pub(crate) fn zoom_base(view_scale: f32) -> f64 {
 /// scale's base needs no move: a window made while gpui still reported another
 /// scale may have been settled for this one (see `settle_zoom`), and adding
 /// the difference would zoom the page a whole scale too far.
+#[cfg(any(not(target_os = "macos"), test))]
 pub(crate) fn zoom_after_scale_change(level: f64, before: f32, now: f32) -> Option<f64> {
     let base = zoom_base(now);
     ((level - base).abs() >= f64::EPSILON).then_some(base + level - zoom_base(before))

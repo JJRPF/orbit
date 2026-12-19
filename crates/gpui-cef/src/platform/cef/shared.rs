@@ -563,6 +563,7 @@ impl Shared {
     /// change it was just set for is not news to the pump. Without this, a
     /// page whose zoom `settle_zoom` set as the window landed on its display
     /// gets the change added on top of it, and shows a scale too big.
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn zoom_settled(&self) {
         self.scale_asked.set(self.scale_factor.get());
     }

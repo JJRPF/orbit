@@ -134,7 +134,10 @@ jobs:
       - run: rustup component add clippy
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Under Xvfb: a few tests open a gpui window.
+      # The test binaries link libcef.so, which sits in the CEF distribution.
       - run: xvfb-run -a cargo test --workspace
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/.cef
 
       - name: Build the dev bundle
         run: scripts/linux-bundle.sh
