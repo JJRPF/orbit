@@ -108,6 +108,9 @@ pub(crate) struct Shared {
     scale_asked: Cell<f32>,
     /// The first layout has told the scale: it is not news.
     scale_known: Cell<bool>,
+    /// The page is zoomed to the scale, not to what Chromium remembers for
+    /// its site (see `WebviewOptions::fixed_zoom`).
+    fixed_zoom: Cell<bool>,
     /// The latest frame of the page itself.
     view: FrameSlot,
     /// The latest frame of the popup layer, and where to draw it.
@@ -223,6 +226,7 @@ impl Shared {
             scale_factor: Cell::new(1.),
             scale_asked: Cell::new(1.),
             scale_known: Cell::new(false),
+            fixed_zoom: Cell::new(false),
             view: FrameSlot::default(),
             popup: FrameSlot::default(),
             popup_visible: Cell::new(false),
@@ -555,6 +559,15 @@ impl Shared {
         let now = self.scale_factor.get();
         let before = self.scale_asked.replace(now);
         ((before - now).abs() >= f32::EPSILON).then_some(before)
+    }
+
+    pub(crate) fn set_fixed_zoom(&self, fixed: bool) {
+        self.fixed_zoom.set(fixed);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn fixed_zoom(&self) -> bool {
+        self.fixed_zoom.get()
     }
 
     /// Says the page's zoom is right for the scale it is at now, so a scale

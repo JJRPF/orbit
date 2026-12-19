@@ -774,6 +774,7 @@ impl Webview {
     /// Creates the webview and starts loading the first page.
     pub fn new(window: &mut Window, cx: &mut Context<Self>, options: WebviewOptions) -> Self {
         let shared = Shared::new(options.url.clone());
+        shared.set_fixed_zoom(options.fixed_zoom);
         // Provisional size until layout runs. CEF refuses to create a browser
         // with a zero-sized view.
         shared.set_layout(

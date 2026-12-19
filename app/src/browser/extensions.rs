@@ -545,6 +545,9 @@ impl Hub {
     fn page_options(&self, url: String) -> WebviewOptions {
         WebviewOptions {
             profile: self.profile.as_deref().and_then(super::profiles::folder),
+            // An extension's popup and host page are zoomed to the window's
+            // scale, not to what Chromium remembers for the extension.
+            fixed_zoom: cfg!(not(target_os = "macos")),
             ..WebviewOptions::url(url)
         }
     }

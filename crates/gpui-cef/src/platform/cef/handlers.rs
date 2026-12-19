@@ -206,6 +206,18 @@ wrap_browser_process_handler! {
 fn settle_zoom(browser: Option<&mut Browser>, shared: &Shared) {
     use cef::ImplBrowserHost as _;
     let base = super::zoom_base(shared.view_scale());
+    if shared.fixed_zoom() {
+        // Whatever Chromium remembers for the site is not to be trusted: a
+        // level from a build that zoomed the page too far, or from a screen
+        // of another scale, is put right instead of kept.
+        if let Some(host) = browser.and_then(|browser| browser.host()) {
+            if (host.zoom_level() - base).abs() >= f64::EPSILON {
+                host.set_zoom_level(base);
+            }
+            shared.zoom_settled();
+        }
+        return;
+    }
     if base == 0. {
         return;
     }

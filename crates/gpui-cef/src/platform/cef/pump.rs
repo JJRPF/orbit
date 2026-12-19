@@ -574,9 +574,14 @@ fn tick_off_screen(view: &View) {
                     // already be zoomed for this one (see `settle_zoom`).
                     // Adding the difference then zooms it a whole scale too
                     // far, and that is what is remembered next time.
-                    if let Some(zoomed) =
+                    let zoomed = if view.shared.fixed_zoom() {
+                        // Not what it was plus a change: what the scale says.
+                        let base = super::zoom_base(now);
+                        ((level - base).abs() >= f64::EPSILON).then_some(base)
+                    } else {
                         super::zoom_after_scale_change(level, before, now)
-                    {
+                    };
+                    if let Some(zoomed) = zoomed {
                         host.set_zoom_level(zoomed);
                         log::debug!(
                             target: "perf",

@@ -152,6 +152,13 @@ pub struct WebviewOptions {
     /// as smooth as Chrome. The trade-off: gpui cannot draw over the page,
     /// because the page is a native view above gpui's layer.
     pub windowed: bool,
+    /// Zoom the page to the window's scale whatever level Chromium remembers
+    /// for its site, and again on every load. Linux only: the view is made of
+    /// device pixels there, and a level remembered per site (by an older build
+    /// that zoomed the page too far, or on a screen of another scale) would
+    /// otherwise keep the page too big or too small for good. For Orbit's own
+    /// pages, which are not zoomed by their visitor.
+    pub fixed_zoom: bool,
     /// In windowed mode, keystrokes the application handles itself (in gpui
     /// binding syntax, like `cmd-t`). Keys go to the page's own view there, so
     /// these are taken from it before the page sees them and dispatched to
@@ -199,6 +206,7 @@ impl Default for WebviewOptions {
             accelerated: false,
             corner_radius: 0.,
             windowed: false,
+            fixed_zoom: false,
             reserved_shortcuts: Vec::new(),
             context_menu: None,
             answers_requests: false,
