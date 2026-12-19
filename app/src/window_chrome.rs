@@ -641,15 +641,25 @@ pub fn overlay_app_id() -> Option<String> {
 pub fn tame_overlays() {
     #[cfg(target_os = "linux")]
     if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-        let rule = format!(
-            "hl.window_rule({{ match = {{ class = \"^{}$\" }}, no_anim = true, no_blur = true, no_dim = true, no_shadow = true, border_size = 0, rounding = 0 }})",
-            OVERLAY_APP_ID.replace('.', "\\\\.")
-        );
-        let _ = std::process::Command::new("hyprctl")
-            .args(["eval", &rule])
-            .output();
+        apply_overlay_rule();
         keep_pointer_through_panels();
     }
+}
+
+/// The Hyprland (Lua) rule that [`tame_overlays`] sets.
+#[cfg(target_os = "linux")]
+fn overlay_rule() -> String {
+    format!(
+        "hl.window_rule({{ match = {{ class = \"^{}$\" }}, no_anim = true, no_blur = true, no_dim = true, no_shadow = true, border_size = 0, rounding = 0 }})",
+        OVERLAY_APP_ID.replace('.', "\\\\.")
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn apply_overlay_rule() {
+    let _ = std::process::Command::new("hyprctl")
+        .args(["eval", &overlay_rule()])
+        .output();
 }
 
 /// Whether the desktop tiles windows, and draws or does without their
@@ -734,7 +744,12 @@ fn keep_pointer_through_panels() {
                 continue;
             }
             let event = line.trim_end();
-            if let Some(args) = event.strip_prefix("openwindow>>") {
+            if event.starts_with("configreloaded>>") {
+                // A reload (an Omarchy theme change does one) drops rules
+                // set at run time, and the panels get Hyprland's border and
+                // gaps back around a window as large as the screen.
+                apply_overlay_rule();
+            } else if let Some(args) = event.strip_prefix("openwindow>>") {
                 let mut parts = args.splitn(4, ',');
                 let (address, class) = (parts.next(), parts.nth(1));
                 if let (Some(address), Some(class)) = (address, class) {
@@ -776,4 +791,20 @@ fn keep_pointer_through_panels() {
             }
         }
     });
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod overlay_rule_tests {
+    use super::*;
+
+    #[test]
+    fn the_rule_matches_the_panel_class_alone_and_takes_off_its_border() {
+        let rule = overlay_rule();
+        assert!(
+            rule.contains(r#"class = "^com\\.browsewithorbit\\.app\\.popup$""#),
+            "{rule}"
+        );
+        assert!(rule.contains("border_size = 0"));
+        assert!(rule.contains("no_anim = true"));
+    }
 }
