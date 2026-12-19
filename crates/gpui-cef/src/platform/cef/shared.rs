@@ -49,6 +49,7 @@ pub(crate) fn typed_into_a_page() {
 /// The most recent frame handed over by CEF.
 pub(crate) enum Frame {
     /// From `on_accelerated_paint`: a GPU texture referenced in place.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Accelerated(PixelBuffer),
     /// From `on_paint`: BGRA pixels copied on the CPU.
     Cpu(Arc<RenderImage>),
@@ -185,6 +186,7 @@ pub(crate) struct Shared {
     /// When CEF was last asked to capture again, to pace those requests.
     last_capture_refresh: Cell<Option<std::time::Instant>>,
     /// Copies accelerated frames out of CEF's surface pool. Made on first use.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     copier: RefCell<Option<super::copy::SurfaceCopier>>,
     /// Windowed mode: CEF's own view, and changes to it waiting for the pump
     /// (see `apply_native`).
@@ -561,6 +563,7 @@ impl Shared {
     /// change it was just set for is not news to the pump. Without this, a
     /// page whose zoom `settle_zoom` set as the window landed on its display
     /// gets the change added on top of it, and shows a scale too big.
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn zoom_settled(&self) {
         self.scale_asked.set(self.scale_factor.get());
     }
@@ -644,11 +647,13 @@ impl Shared {
     }
 
     /// Windowed mode: CEF's own view of the page.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn native_page_ptr(&self) -> Option<*mut std::ffi::c_void> {
         self.native_view.get().map(|view| view.page_ptr())
     }
 
     /// Whether the page has history to go to, forward or back.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn can_navigate(&self, forward: bool) -> bool {
         self.browser.borrow().as_ref().is_some_and(|browser| {
             let can = if forward {
@@ -662,6 +667,7 @@ impl Shared {
 
     /// Goes forward or back in the page's history, if it can. Says whether
     /// it went.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn navigate_history(&self, forward: bool) -> bool {
         if !self.can_navigate(forward) {
             return false;
@@ -820,6 +826,7 @@ impl Shared {
 
     /// Copies a CEF frame into a buffer that stays valid after the paint
     /// callback returns. See [`super::copy`].
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn copy_accelerated_frame(
         &self,
         source: &PixelBuffer,

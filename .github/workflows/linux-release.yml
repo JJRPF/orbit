@@ -1,0 +1,115 @@
+name: Linux release
+
+# A tag builds the release bundle for both architectures, strips libcef.so,
+# smoke tests it, and attaches orbit-<tag>-linux-<arch>.tar.gz and their
+# SHA256SUMS-linux to the tag's GitHub Release, which it makes if there is none.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing tag to build and attach to"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      CEF_PATH: ${{ github.workspace }}/.cef
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - run: bash scripts/linux-ci-deps.sh
+      - run: bash scripts/vendor-gpui.sh
+
+      - name: Cache the CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: .cef
+          key: cef-${{ runner.os }}-${{ runner.arch }}-158.0.6
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the release bundle
+        run: scripts/linux-bundle.sh --release
+
+      # libcef.so comes with its symbols: 2.4 GB of a 2.7 GB bundle. Stripped,
+      # it is under 300 MB. Harmless once linux-bundle.sh strips it (#6).
+      - name: Strip libcef.so
+        run: strip --strip-unneeded target/bundle-linux/libcef.so
+
+      # A release that does not start is not attached.
+      - name: Smoke test it
+        run: >-
+          xvfb-run -a -s "-screen 0 1600x1000x24"
+          python3 scripts/smoke_test.py --bundle target/bundle-linux --out smoke
+
+      - name: Archive it, named for the tag
+        run: |
+          mkdir dist
+          tar -C target -czf "dist/orbit-$TAG-linux-${{ matrix.arch }}.tar.gz" \
+            --transform 's,^bundle-linux,orbit,' bundle-linux
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: dist
+          if-no-files-found: error
+
+      - name: Upload the smoke test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-linux-${{ matrix.arch }}
+          path: smoke
+          if-no-files-found: warn
+
+  publish:
+    name: Attach to the release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-linux-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum orbit-*.tar.gz > SHA256SUMS-linux
+          cat SHA256SUMS-linux
+
+      - name: Attach to the tag's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" dist/* --clobber

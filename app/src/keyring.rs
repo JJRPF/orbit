@@ -189,7 +189,9 @@ fn bring_over(profile: &Path, progress: &mut Progress) -> Result<(), String> {
 /// Whether Chromium picks KWallet over the Secret Service, as it does on KDE.
 fn desktop_with_kwallet() -> bool {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    desktop.split(':').any(|name| name.eq_ignore_ascii_case("KDE"))
+    desktop
+        .split(':')
+        .any(|name| name.eq_ignore_ascii_case("KDE"))
 }
 
 /// Whether another Orbit has the profile open: Chromium's lock is a link to
@@ -199,7 +201,11 @@ fn another_copy_running(profile: &Path) -> bool {
         return false;
     };
     let target = target.to_string_lossy();
-    let Some(pid) = target.rsplit('-').next().and_then(|pid| pid.parse::<i32>().ok()) else {
+    let Some(pid) = target
+        .rsplit('-')
+        .next()
+        .and_then(|pid| pid.parse::<i32>().ok())
+    else {
         return false;
     };
     // SAFETY: signal 0 sends nothing; it only asks whether the process exists.
@@ -246,7 +252,9 @@ fn blob_columns(database: &rusqlite::Connection) -> rusqlite::Result<Vec<(String
     for table in tables {
         let mut info = database.prepare(&format!("PRAGMA table_info({})", quoted(&table)))?;
         let blobs: Vec<String> = info
-            .query_map([], |row| Ok((row.get::<_, String>(1)?, row.get::<_, String>(2)?)))?
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+            })?
             .filter_map(Result::ok)
             .filter(|(_, kind)| kind.eq_ignore_ascii_case("BLOB"))
             .map(|(name, _)| name)
@@ -330,7 +338,13 @@ mod secret_service {
         pub fn open() -> Result<Self, String> {
             let connection = Connection::session().map_err(error)?;
             let collection: OwnedObjectPath = connection
-                .call_method(Some(DESTINATION), PATH, Some(SERVICE), "ReadAlias", &("default",))
+                .call_method(
+                    Some(DESTINATION),
+                    PATH,
+                    Some(SERVICE),
+                    "ReadAlias",
+                    &("default",),
+                )
                 .map_err(error)?
                 .body()
                 .deserialize()
@@ -379,7 +393,13 @@ mod secret_service {
             };
             let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = self
                 .connection
-                .call_method(Some(DESTINATION), PATH, Some(SERVICE), "Unlock", &(vec![&item],))
+                .call_method(
+                    Some(DESTINATION),
+                    PATH,
+                    Some(SERVICE),
+                    "Unlock",
+                    &(vec![&item],),
+                )
                 .map_err(error)?
                 .body()
                 .deserialize()
@@ -409,13 +429,20 @@ mod secret_service {
 
         /// Makes an entry as Chromium makes its own.
         pub fn create(&self, application: &str, label: &str, secret: &[u8]) -> Result<(), String> {
-            let attributes =
-                HashMap::from([("application", application), ("xdg:schema", SCHEMA)]);
+            let attributes = HashMap::from([("application", application), ("xdg:schema", SCHEMA)]);
             let properties: HashMap<&str, Value> = HashMap::from([
-                ("org.freedesktop.Secret.Item.Attributes", Value::from(attributes)),
+                (
+                    "org.freedesktop.Secret.Item.Attributes",
+                    Value::from(attributes),
+                ),
                 ("org.freedesktop.Secret.Item.Label", Value::from(label)),
             ]);
-            let sealed = (&self.session, Vec::<u8>::new(), secret.to_vec(), "text/plain");
+            let sealed = (
+                &self.session,
+                Vec::<u8>::new(),
+                secret.to_vec(),
+                "text/plain",
+            );
             let (_, prompt): (OwnedObjectPath, OwnedObjectPath) = self
                 .connection
                 .call_method(
@@ -462,8 +489,7 @@ mod secret_service {
                 Ok(None) => return Err("the keyring's connection closed".into()),
                 Err(_) => return Err("the keyring was not unlocked in time".into()),
             };
-            let (dismissed, _): (bool, OwnedValue) =
-                message.body().deserialize().map_err(error)?;
+            let (dismissed, _): (bool, OwnedValue) = message.body().deserialize().map_err(error)?;
             if dismissed {
                 return Err("the keyring was not unlocked".into());
             }
@@ -598,9 +624,7 @@ pub mod rename {
                     }
                     Some(Libdbus {
                         append_basic: std::mem::transmute::<*mut c_void, AppendBasic>(append),
-                        get_interface: std::mem::transmute::<*mut c_void, GetInterface>(
-                            interface,
-                        ),
+                        get_interface: std::mem::transmute::<*mut c_void, GetInterface>(interface),
                     })
                 }
             })
@@ -615,7 +639,11 @@ pub mod rename {
 
     /// What to send instead of `value`, the string appended after `previous`
     /// to a message for `interface`, if anything.
-    pub(super) fn replacement(interface: &str, previous: &str, value: &str) -> Option<&'static CStr> {
+    pub(super) fn replacement(
+        interface: &str,
+        previous: &str,
+        value: &str,
+    ) -> Option<&'static CStr> {
         static APPLICATION_C: OnceLock<CString> = OnceLock::new();
         static LABEL_C: OnceLock<CString> = OnceLock::new();
         if !interface.starts_with("org.freedesktop.Secret.") {
@@ -693,23 +721,36 @@ mod tests {
         let rename = |interface, previous, value| {
             rename::replacement(interface, previous, value).map(|name| name.to_str().unwrap())
         };
-        assert_eq!(rename(collection, "application", "chromium"), Some(APPLICATION));
         assert_eq!(
-            rename(collection, "org.freedesktop.Secret.Item.Label", CHROMIUM_LABEL),
+            rename(collection, "application", "chromium"),
+            Some(APPLICATION)
+        );
+        assert_eq!(
+            rename(
+                collection,
+                "org.freedesktop.Secret.Item.Label",
+                CHROMIUM_LABEL
+            ),
             Some(LABEL)
         );
         // The schema, another application's entry, the word elsewhere.
         assert_eq!(rename(collection, "xdg:schema", SCHEMA), None);
         assert_eq!(rename(collection, "application", "chrome"), None);
         assert_eq!(rename(collection, "xdg:schema", "chromium"), None);
-        assert_eq!(rename("org.freedesktop.Notifications", "application", "chromium"), None);
+        assert_eq!(
+            rename("org.freedesktop.Notifications", "application", "chromium"),
+            None
+        );
         assert_eq!(rename("org.mpris.MediaPlayer2", "", CHROMIUM_LABEL), None);
     }
 
     /// The key of an empty secret is one Chromium hard codes.
     #[test]
     fn keys_are_derived_as_chromium_does() {
-        let empty: String = crypto::key(b"").iter().map(|b| format!("{b:02x}")).collect();
+        let empty: String = crypto::key(b"")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         assert_eq!(empty, "d0d0ec9c7d77d43ac54187fa4818d17f");
         let key = crypto::key(b"a secret");
         let sealed = crypto::encrypt(&key, b"cookie value");
@@ -750,7 +791,8 @@ mod tests {
                 )
                 .unwrap();
             }
-            db.execute("INSERT INTO meta VALUES ('v', x'763131')", []).unwrap();
+            db.execute("INSERT INTO meta VALUES ('v', x'763131')", [])
+                .unwrap();
         }
         assert_eq!(databases(&dir), vec![path.clone()]);
         assert_eq!(reencrypt(&path, &keys).unwrap(), 1);
@@ -764,12 +806,18 @@ mod tests {
             )
             .unwrap()
         };
-        assert_eq!(crypto::decrypt(&keys.own, &value("a")).unwrap(), b"signed in");
+        assert_eq!(
+            crypto::decrypt(&keys.own, &value("a")).unwrap(),
+            b"signed in"
+        );
         assert_ne!(
             crypto::decrypt(&keys.chromium, &value("a")).as_deref(),
             Some(&b"signed in"[..])
         );
-        assert_eq!(crypto::decrypt(&crypto::key(b"reset"), &value("c")).unwrap(), b"lost");
+        assert_eq!(
+            crypto::decrypt(&crypto::key(b"reset"), &value("c")).unwrap(),
+            b"lost"
+        );
         assert!(value("d").is_empty());
         drop(db);
         std::fs::remove_dir_all(&dir).unwrap();

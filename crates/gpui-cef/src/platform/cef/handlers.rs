@@ -463,8 +463,10 @@ fn dump_frame(bgra: &[u8], width: u32, height: u32) {
     }
     LAST.set(Some(Instant::now()));
     let rgba: Vec<u8> = bgra
-        .chunks_exact(4)
-        .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], 255])
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[blue, green, red, _]| [red, green, blue, 255])
         .collect();
     let Some(image) = image::RgbaImage::from_raw(width, height, rgba) else {
         return;

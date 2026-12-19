@@ -146,7 +146,10 @@ mod tests {
         assert!(clipboard.hear(&format!("clipboard:{}:wrong", nonce.wrapping_add(1))));
         assert_eq!(clipboard.take_copied(), None);
         assert!(clipboard.hear(&format!("clipboard:{nonce}:line one\nline: two")));
-        assert_eq!(clipboard.take_copied().as_deref(), Some("line one\nline: two"));
+        assert_eq!(
+            clipboard.take_copied().as_deref(),
+            Some("line one\nline: two")
+        );
         assert_eq!(clipboard.take_copied(), None);
 
         // Answered once: the same number again is a page replaying it.

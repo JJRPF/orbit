@@ -17,9 +17,9 @@ mod clipboard;
 #[cfg(target_os = "macos")]
 mod copy;
 pub mod devtools_pipe;
-mod handlers;
 #[cfg(target_os = "linux")]
 mod fling;
+mod handlers;
 mod ime;
 mod input;
 mod media;
@@ -1879,6 +1879,7 @@ pub(crate) fn zoom_base(view_scale: f32) -> f64 {
 /// scale's base needs no move: a window made while gpui still reported another
 /// scale may have been settled for this one (see `settle_zoom`), and adding
 /// the difference would zoom the page a whole scale too far.
+#[cfg(any(not(target_os = "macos"), test))]
 pub(crate) fn zoom_after_scale_change(level: f64, before: f32, now: f32) -> Option<f64> {
     let base = zoom_base(now);
     ((level - base).abs() >= f64::EPSILON).then_some(base + level - zoom_base(before))
@@ -1969,13 +1970,11 @@ impl Render for Webview {
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseUpEvent, _, _| this.send_mouse_up(event)),
             )
-            .on_scroll_wheel(
-                cx.listener(|this, event: &ScrollWheelEvent, _, _cx| {
-                    #[cfg(target_os = "linux")]
-                    this.follow_touchpad(event, _cx);
-                    this.send_scroll(event);
-                }),
-            )
+            .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _, _cx| {
+                #[cfg(target_os = "linux")]
+                this.follow_touchpad(event, _cx);
+                this.send_scroll(event);
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.send_key_down(event, window, cx)
             }))

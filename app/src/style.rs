@@ -639,6 +639,24 @@ pub fn window_drag_handle(event: &MouseDownEvent, window: &mut Window, _: &mut g
     }
 }
 
+/// A shortcut written with the Mac's symbols (`⌘⇧T`) in the platform's own
+/// words: `Ctrl+Shift+T` off the Mac.
+pub fn shortcut_hint(mac: &str) -> String {
+    if cfg!(target_os = "macos") {
+        return mac.into();
+    }
+    let mut hint = String::new();
+    for character in mac.chars() {
+        match character {
+            '⌘' | '⌃' => hint.push_str("Ctrl+"),
+            '⇧' => hint.push_str("Shift+"),
+            '⌥' => hint.push_str("Alt+"),
+            other => hint.push(other),
+        }
+    }
+    hint
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -669,22 +687,4 @@ mod tests {
         assert_eq!(mix_rgb(0x000000, 0xff8040, 0.5), 0x804020);
         assert_eq!(mix_rgb(0x123456, 0xabcdef, 0.), 0x123456);
     }
-}
-
-/// A shortcut written with the Mac's symbols (`⌘⇧T`) in the platform's own
-/// words: `Ctrl+Shift+T` off the Mac.
-pub fn shortcut_hint(mac: &str) -> String {
-    if cfg!(target_os = "macos") {
-        return mac.into();
-    }
-    let mut hint = String::new();
-    for character in mac.chars() {
-        match character {
-            '⌘' | '⌃' => hint.push_str("Ctrl+"),
-            '⇧' => hint.push_str("Shift+"),
-            '⌥' => hint.push_str("Alt+"),
-            other => hint.push(other),
-        }
-    }
-    hint
 }

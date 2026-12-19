@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # quick-LinuxPort is the Linux port's integration branch, which builds
+    # the Linux archives on every push.
+    branches: [main, quick-LinuxPort]
   pull_request:
 
 env:
@@ -96,5 +98,91 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: smoke-test
+          path: smoke
+          if-no-files-found: warn
+
+  linux:
+    name: Linux ${{ matrix.arch }} (CEF backend)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      CEF_PATH: ${{ github.workspace }}/.cef
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the build and runtime libraries
+        run: bash scripts/linux-ci-deps.sh
+
+      - name: Vendor gpui
+        run: bash scripts/vendor-gpui.sh
+
+      - name: Cache the CEF distribution
+        uses: actions/cache@v4
+        with:
+          path: .cef
+          key: cef-${{ runner.os }}-${{ runner.arch }}-158.0.6
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: rustup component add clippy
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Under Xvfb: a few tests open a gpui window.
+      # The test binaries link libcef.so, which sits in the CEF distribution.
+      - run: xvfb-run -a cargo test --workspace
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/.cef
+
+      - name: Build the dev bundle
+        run: scripts/linux-bundle.sh
+
+      # Xvfb is the display and lavapipe gpui's Vulkan; Ctrl+Q for the quit
+      # check goes in through xdotool. See scripts/smoke_test.py.
+      - name: Smoke test the bundle
+        run: >-
+          xvfb-run -a -s "-screen 0 1600x1000x24"
+          python3 scripts/smoke_test.py --bundle target/bundle-linux --out smoke/dev
+
+      - name: Build the release bundle
+        if: github.event_name == 'push'
+        run: scripts/linux-bundle.sh --release
+
+      # libcef.so comes with its symbols: 2.4 GB of a 2.7 GB bundle. Stripped,
+      # it is under 300 MB. Harmless once linux-bundle.sh strips it (#6).
+      - name: Strip libcef.so
+        if: github.event_name == 'push'
+        run: strip --strip-unneeded target/bundle-linux/libcef.so
+
+      - name: Smoke test the release bundle
+        if: github.event_name == 'push'
+        run: >-
+          xvfb-run -a -s "-screen 0 1600x1000x24"
+          python3 scripts/smoke_test.py --bundle target/bundle-linux --out smoke/release
+
+      - name: Archive it
+        if: github.event_name == 'push'
+        run: >-
+          tar -C target -czf target/orbit-linux-${{ matrix.arch }}.tar.gz
+          --transform 's,^bundle-linux,orbit,' bundle-linux
+
+      - name: Upload the archive
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: orbit-linux-${{ matrix.arch }}
+          path: target/orbit-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+      - name: Upload the smoke test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test-linux-${{ matrix.arch }}
           path: smoke
           if-no-files-found: warn

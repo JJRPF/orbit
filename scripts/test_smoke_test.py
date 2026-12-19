@@ -340,7 +340,8 @@ class Inputs(unittest.TestCase):
 
     def test_the_test_extension_lands_where_orbit_looks(self):
         with tempfile.TemporaryDirectory() as home:
-            smoke.write_test_extension(pathlib.Path(home))
+            profile = pathlib.Path(home) / smoke.SUPPORT_DIR
+            smoke.write_test_extension(profile)
             folder = "Library/Application Support/Orbit Browser/Extensions/smoke"
             manifest = json.loads((pathlib.Path(home) / folder / "manifest.json").read_text())
         self.assertEqual(manifest["manifest_version"], 3)
@@ -582,6 +583,12 @@ class Sources(unittest.TestCase):
         support, name = smoke.SUPPORT_DIR.split("/", 1)[1].rsplit("/", 1)
         self.assertIn(f'join("{support}").join(NAME)', brand)
         self.assertIn(f'\n        "{name}"\n', brand)
+        data, folder = smoke.LINUX_SUPPORT_DIR.rsplit("/", 1)
+        self.assertIn(f'xdg("XDG_DATA_HOME", home, "{data}").join(FOLDER)', brand)
+        self.assertIn(f'xdg("XDG_STATE_HOME", home, "{smoke.LINUX_STATE_DIR}")', brand)
+        self.assertIn(f'const FOLDER: &str = "{folder}";', brand)
+        bundle = (smoke.ROOT / "scripts/linux-bundle.sh").read_text()
+        self.assertIn(f"for binary in {smoke.LINUX_EXECUTABLE} ", bundle)
         self.assertIn("crate::brand::profile_dir()", self.source("app/src/prefs.rs"))
         settings = self.source("app/src/settings.rs")
         self.assertIn(f'profile_dir()?.join("{smoke.SETTINGS_FILE}")', settings)
@@ -656,6 +663,63 @@ def fake_bundle(folder):
     binary.write_text('#!/bin/sh\necho "started $ORBIT_DEBUG_PORT $*"\nexec sleep 30\n')
     binary.chmod(0o755)
     return bundle
+
+
+def fake_linux_bundle(folder):
+    """A folder like scripts/linux-bundle.sh's, whose binary says what it was
+    started with, and where its XDG folders are, and waits."""
+    bundle = pathlib.Path(folder) / "bundle-linux"
+    bundle.mkdir()
+    (bundle / "libcef.so").write_bytes(b"")
+    binary = bundle / smoke.LINUX_EXECUTABLE
+    binary.write_text(
+        '#!/bin/sh\necho "started $ORBIT_DEBUG_PORT $XDG_DATA_HOME $*"\nexec sleep 30\n'
+    )
+    binary.chmod(0o755)
+    return bundle
+
+
+class LaunchingOnLinux(unittest.TestCase):
+    def setUp(self):
+        self.scratch = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.scratch)
+        self.out = self.scratch / "out"
+        self.out.mkdir()
+        self.bundle = fake_linux_bundle(self.scratch)
+        self.app = smoke.App(self.bundle, self.scratch, self.out, 1111)
+        self.addCleanup(self.app.stop)
+
+    def test_it_is_a_bundle_and_a_mac_one_is_not_taken_for_it(self):
+        self.assertTrue(smoke.is_linux_bundle(self.bundle))
+        self.assertFalse(smoke.is_mac_bundle(self.bundle))
+        mac = fake_bundle(self.scratch)
+        self.assertFalse(smoke.is_linux_bundle(mac))
+        self.assertFalse(smoke.is_linux_bundle(self.scratch))
+        self.assertFalse(smoke.bundle_has_codecs(self.bundle))
+
+    def test_its_profile_and_every_xdg_folder_are_in_the_fake_home(self):
+        home = self.scratch / "home"
+        self.assertEqual(self.app.executable, self.bundle / smoke.LINUX_EXECUTABLE)
+        self.assertEqual(self.app.profile, home / smoke.LINUX_SUPPORT_DIR)
+        settings = smoke.read_json(self.app.profile / smoke.SETTINGS_FILE)
+        self.assertEqual(settings, {"onboarded": True})
+        manifest = self.app.profile / smoke.EXTENSIONS_DIR / "smoke/manifest.json"
+        self.assertTrue(manifest.is_file())
+        for variable in ("XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
+            folder = pathlib.Path(self.app.environment[variable])
+            self.assertTrue(folder.is_relative_to(home), variable)
+        self.assertEqual(self.app.environment["GPUI_CEF_DUMP_FRAMES"], str(self.out))
+        log = self.out / "app.log"
+        said = f"started 1111 {home / smoke.LINUX_DATA_DIR}"
+        self.assertTrue(smoke.wait_until(lambda: said in log.read_text(), 5), log.read_text())
+
+    def test_with_no_way_to_press_keys_it_says_why(self):
+        with unittest.mock.patch.dict(os.environ, {"DISPLAY": ""}, clear=False):
+            os.environ.pop("WAYLAND_DISPLAY", None)
+            os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
+            how, problem = self.app.ask_to_quit()
+        self.assertIn("Ctrl+Q", how)
+        self.assertIn("no X11 display", problem)
 
 
 class Launching(unittest.TestCase):

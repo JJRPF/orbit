@@ -384,6 +384,7 @@ mod tests {
 
 #[cfg(test)]
 mod keystroke_tests {
+    #[cfg(not(target_os = "macos"))]
     use super::native_keystroke;
 
     #[cfg(not(target_os = "macos"))]

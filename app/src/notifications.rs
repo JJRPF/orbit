@@ -228,6 +228,7 @@ impl<T: PartialEq> Deliveries<T> {
 }
 
 /// Which macOS API delivers, once macOS has answered.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Center {
     /// `UNUserNotificationCenter`.
@@ -239,6 +240,7 @@ pub enum Center {
     None,
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 impl Center {
     /// `failed` is `UNUserNotificationCenter` refusing to even ask, as
     /// opposed to the user saying no, which nothing should go around.
