@@ -191,7 +191,7 @@ mod tests {
             t += TICK;
             later = fling.step(t).unwrap().1;
         }
-        assert!(first >= 19 && first <= 20, "first step {first}");
+        assert!((19..=20).contains(&first), "first step {first}");
         assert!(later < first, "{later} after {first}");
         let (total, lasted) = run(&mut fling, t);
         assert!(total > 0);
