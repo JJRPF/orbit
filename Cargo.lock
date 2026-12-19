@@ -4713,8 +4713,10 @@ dependencies = [
 name = "orbit-browser"
 version = "0.1.2"
 dependencies = [
+ "aes",
  "base64 0.22.1",
  "block2 0.6.2",
+ "cbc",
  "cef",
  "core-foundation 0.10.0",
  "env_logger",
@@ -4738,6 +4740,7 @@ dependencies = [
  "sha2",
  "unicode-segmentation",
  "ureq 2.12.1",
+ "zbus",
 ]
 
 [[package]]

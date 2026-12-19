@@ -24,6 +24,8 @@ mod extensions;
 mod feedback;
 mod history;
 mod keychain;
+#[cfg(target_os = "linux")]
+mod keyring;
 mod link_drop;
 mod logging;
 mod login_item;
@@ -538,7 +540,7 @@ fn finish_launch(
         }
         None => log::error!("could not make a private window's store"),
     });
-    cx.on_action(|_: &MakeDefaultBrowser, cx| system::make_default_browser(cx));
+    cx.on_action(|_: &MakeDefaultBrowser, cx| system::make_default_browser(cx).detach());
     cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
@@ -651,6 +653,16 @@ fn main() {
             keychain::bring_key_over(&profile);
         }
     }
+    // Linux: a keyring entry of Orbit's own rather than the one every
+    // Chromium shares, and the profile brought over to it. Before the engine
+    // looks for its key and opens the databases.
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(profile) = brand::profile_dir() {
+            keyring::prepare(&profile);
+        }
+        startup_mark("keyring");
+    }
 
     // 1. At the top of main: load CEF into the process. The real initialization
     //    happens inside run().
@@ -671,6 +683,8 @@ fn main() {
         extensions: extensions::enabled_dirs(),
         use_keychain,
         keychain_item: use_keychain.then(keychain::item),
+        // Its secret is every Chromium's, the same as the entry Orbit left.
+        no_secret_portal_key: cfg!(target_os = "linux"),
         // Chromium ignores a fake HOME for Downloads, and the smoke test needs
         // a scratch folder.
         download_dir: dev::var_os("ORBIT_DOWNLOAD_DIR")
@@ -694,11 +708,24 @@ fn main() {
     };
 
     startup_mark("the engine is loaded");
+    // Asked on a thread now, so Settings and the welcome page have the answer.
+    #[cfg(target_os = "linux")]
+    default_browser::is_default();
 
     // Hand the closure a clone. Moving the value in would run cef_shutdown() the
     // moment the closure returns, taking the process with it.
     let cef = runtime.clone();
     let arrivals = Arrivals::default();
+    // macOS hands over the addresses that launched the app as events; on
+    // Linux they are only on the command line (`orbit-browser %U` from the
+    // desktop entry, or a link another app opens with the default browser).
+    #[cfg(target_os = "linux")]
+    arrivals.arrive(
+        std::env::args()
+            .skip(1)
+            .filter(|arg| !arg.starts_with('-'))
+            .collect(),
+    );
     listening_for_urls(gpui_platform::application(), arrivals.clone())
         .with_assets(Assets)
         .run(move |cx| {

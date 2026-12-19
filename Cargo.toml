@@ -24,8 +24,10 @@ license = "GPL-3.0-only"
 # surface element can draw BGRA frames (CEF's zero-copy IOSurfaces) with
 # rounded corners, and with its GPL-3.0 `ztracing` swapped for our no-op
 # `crates/ztracing-stub`. `scripts/vendor-gpui.sh` recreates it from
-# `patches/gpui-bgra-surfaces.patch`, `patches/gpui-ztracing-stub.patch` and
-# `patches/gpui-bare-popups.patch` (pop-ups with no title bar at all).
+# `patches/gpui-bgra-surfaces.patch`, `patches/gpui-ztracing-stub.patch`,
+# `patches/gpui-bare-popups.patch` (pop-ups with no title bar at all) and
+# `patches/gpui-touchpad-scroll-phases.patch` (when a touchpad scroll on
+# Wayland starts and ends).
 gpui = { path = "vendor/zed/crates/gpui" }
 gpui_platform = { path = "vendor/zed/crates/gpui_platform", features = ["font-kit"] }
 cef = "158"
