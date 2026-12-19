@@ -288,7 +288,7 @@ fn placeholders() -> [(&'static str, String); 18] {
             "{{default_browser_help}}",
             platform(
                 "macOS will ask you to confirm.",
-                "Linux desktops do not take this from an app. Set it in your desktop settings (on Omarchy, in the Omarchy menu).",
+                "Links from other apps will open here.",
             ),
         ),
         ("{{file_manager}}", platform("Finder", "your file manager")),

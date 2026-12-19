@@ -76,6 +76,12 @@ publish *ARGS:
 install:
     cargo run -p xtask -- install
 
+# Linux: a release bundle, installed root-owned in /opt/orbit (docs/linux.md).
+# Takes the installer's options, e.g. `just install-linux --default`.
+install-linux *ARGS:
+    scripts/linux-bundle.sh --release
+    scripts/linux-install.sh "$@"
+
 fmt:
     cargo fmt --all
 
