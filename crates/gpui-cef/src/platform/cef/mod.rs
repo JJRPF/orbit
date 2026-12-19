@@ -18,6 +18,8 @@ mod clipboard;
 mod copy;
 pub mod devtools_pipe;
 mod handlers;
+#[cfg(target_os = "linux")]
+mod fling;
 mod ime;
 mod input;
 mod media;
@@ -760,6 +762,11 @@ pub struct Webview {
     page: Rc<page::PageState>,
     _pump: pump::Registration,
     _focus_subscriptions: [gpui::Subscription; 2],
+    /// A touchpad scroll's momentum, which Linux leaves to the app.
+    #[cfg(target_os = "linux")]
+    fling: fling::Fling,
+    #[cfg(target_os = "linux")]
+    fling_task: Option<gpui::Task<()>>,
 }
 
 impl Webview {
@@ -1073,6 +1080,10 @@ impl Webview {
             media,
             page,
             _focus_subscriptions: focus_subscriptions,
+            #[cfg(target_os = "linux")]
+            fling: fling::Fling::default(),
+            #[cfg(target_os = "linux")]
+            fling_task: None,
         }
     }
 
@@ -1668,7 +1679,9 @@ impl Webview {
         host.send_mouse_move_event(Some(&cef_event), 0);
     }
 
-    fn send_mouse_down(&self, event: &MouseDownEvent) {
+    fn send_mouse_down(&mut self, event: &MouseDownEvent) {
+        #[cfg(target_os = "linux")]
+        self.stop_fling();
         let Some(host) = self.host() else { return };
         let Some(button) = input::mouse_button(event.button) else {
             return;
@@ -1718,10 +1731,94 @@ impl Webview {
             ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
             ScrollDelta::Lines(delta) => (delta.x * LINE_HEIGHT, delta.y * LINE_HEIGHT),
         };
-        host.send_mouse_wheel_event(Some(&cef_event), dx.round() as i32, dy.round() as i32);
+        let (dx, dy) = (dx.round() as i32, dy.round() as i32);
+        // The fingers going down and lifting come as scrolls that go nowhere.
+        #[cfg(target_os = "linux")]
+        if dx == 0 && dy == 0 {
+            return;
+        }
+        host.send_mouse_wheel_event(Some(&cef_event), dx, dy);
+    }
+
+    /// Follows a touchpad's fingers, and carries the page on once they lift.
+    #[cfg(target_os = "linux")]
+    fn follow_touchpad(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        use gpui::TouchPhase;
+        let now = std::time::Instant::now();
+        let delta = match event.delta {
+            ScrollDelta::Pixels(delta) => delta,
+            ScrollDelta::Lines(_) => {
+                self.stop_fling();
+                return;
+            }
+        };
+        let (dx, dy) = (f32::from(delta.x) as f64, f32::from(delta.y) as f64);
+        match event.touch_phase {
+            TouchPhase::Started => {
+                self.stop_fling();
+                self.fling.touch();
+                self.fling.track(now, dx, dy);
+            }
+            TouchPhase::Moved => self.fling.track(now, dx, dy),
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                if self.fling.release(now) {
+                    self.start_fling(event.position, event.modifiers, cx);
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn start_fling(
+        &mut self,
+        position: gpui::Point<Pixels>,
+        modifiers: gpui::Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        self.fling_task = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(fling::TICK).await;
+            let going = this
+                .update(cx, |this, _| this.fling_step(position, modifiers))
+                .unwrap_or(false);
+            if !going {
+                break;
+            }
+        }));
+    }
+
+    /// Moves the page on by the fling's next step. Whether it goes on.
+    #[cfg(target_os = "linux")]
+    fn fling_step(&mut self, position: gpui::Point<Pixels>, modifiers: gpui::Modifiers) -> bool {
+        let Some((dx, dy)) = self.fling.step(std::time::Instant::now()) else {
+            self.fling_task = None;
+            return false;
+        };
+        if dx == 0 && dy == 0 {
+            return true;
+        }
+        let Some(host) = self.host() else {
+            self.stop_fling();
+            return false;
+        };
+        let cef_event = input::mouse_event(
+            position,
+            self.shared.bounds(),
+            self.shared.view_scale(),
+            input::modifiers(&modifiers),
+        );
+        host.send_mouse_wheel_event(Some(&cef_event), dx, dy);
+        true
+    }
+
+    #[cfg(target_os = "linux")]
+    fn stop_fling(&mut self) {
+        self.fling.stop();
+        self.fling_task = None;
     }
 
     fn send_key_down(&mut self, event: &KeyDownEvent, _window: &Window, _cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        self.stop_fling();
         let keystroke = event.keystroke.clone();
         input_trace(format_args!(
             "key down key={:?} char={:?} modifiers={:?}",
@@ -1872,7 +1969,11 @@ impl Render for Webview {
                 cx.listener(|this, event: &MouseUpEvent, _, _| this.send_mouse_up(event)),
             )
             .on_scroll_wheel(
-                cx.listener(|this, event: &ScrollWheelEvent, _, _| this.send_scroll(event)),
+                cx.listener(|this, event: &ScrollWheelEvent, _, _cx| {
+                    #[cfg(target_os = "linux")]
+                    this.follow_touchpad(event, _cx);
+                    this.send_scroll(event);
+                }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.send_key_down(event, window, cx)
