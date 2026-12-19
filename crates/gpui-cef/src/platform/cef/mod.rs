@@ -388,6 +388,7 @@ pub fn init(options: RuntimeOptions) -> crate::Result<Runtime> {
         extensions_enabled: options.extensions_enabled,
         extensions: options.extensions.clone(),
         use_keychain: options.use_keychain,
+        no_secret_portal_key: options.no_secret_portal_key,
         spellcheck_languages: options.spellcheck_languages.clone(),
         plain_arguments: options.ignore_command_line.then(|| {
             let argv: Vec<String> = std::env::args_os()

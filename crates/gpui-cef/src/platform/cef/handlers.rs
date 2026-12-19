@@ -47,6 +47,8 @@ pub(crate) struct AppConfig {
     pub(crate) extensions_enabled: bool,
     pub(crate) extensions: Vec<std::path::PathBuf>,
     pub(crate) use_keychain: bool,
+    /// See [`crate::RuntimeOptions::no_secret_portal_key`].
+    pub(crate) no_secret_portal_key: bool,
     pub(crate) spellcheck_languages: Vec<String>,
     /// With [`crate::RuntimeOptions::ignore_command_line`], the addresses the
     /// process was started with, put back once CEF has cleared the rest so
@@ -125,6 +127,12 @@ wrap_app! {
             // feature off, and adds to what they asked for.
             if browser_process {
                 super::devtools_pipe::disable_feature(command_line, "MacAppCodeSignClone");
+
+                // The portal's secret for "org.chromium.Chromium", which every
+                // unbranded Chromium is given.
+                if self.config.no_secret_portal_key {
+                    super::devtools_pipe::disable_feature(command_line, "DbusSecretPortal");
+                }
 
                 // A site that asks for a name and password over HTTP: without
                 // this switch Chromium answers with Chrome's own sign-in

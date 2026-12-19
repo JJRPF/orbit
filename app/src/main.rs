@@ -24,6 +24,8 @@ mod extensions;
 mod feedback;
 mod history;
 mod keychain;
+#[cfg(target_os = "linux")]
+mod keyring;
 mod link_drop;
 mod logging;
 mod login_item;
@@ -651,6 +653,16 @@ fn main() {
             keychain::bring_key_over(&profile);
         }
     }
+    // Linux: a keyring entry of Orbit's own rather than the one every
+    // Chromium shares, and the profile brought over to it. Before the engine
+    // looks for its key and opens the databases.
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(profile) = brand::profile_dir() {
+            keyring::prepare(&profile);
+        }
+        startup_mark("keyring");
+    }
 
     // 1. At the top of main: load CEF into the process. The real initialization
     //    happens inside run().
@@ -671,6 +683,8 @@ fn main() {
         extensions: extensions::enabled_dirs(),
         use_keychain,
         keychain_item: use_keychain.then(keychain::item),
+        // Its secret is every Chromium's, the same as the entry Orbit left.
+        no_secret_portal_key: cfg!(target_os = "linux"),
         // Chromium ignores a fake HOME for Downloads, and the smoke test needs
         // a scratch folder.
         download_dir: dev::var_os("ORBIT_DOWNLOAD_DIR")

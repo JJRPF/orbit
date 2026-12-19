@@ -30,6 +30,11 @@ pub struct RuntimeOptions {
     /// first, macOS asks the user whether this one may read it. macOS (CEF)
     /// only, and only with `use_keychain`.
     pub keychain_item: Option<(String, String)>,
+    /// Turn off Chromium's secret portal key provider (`DbusSecretPortal`).
+    /// Chromium asks the portal as `org.chromium.Chromium` whatever the app,
+    /// so the secret it is given is the one every unbranded Chromium shares;
+    /// off, nothing is ever encrypted with it. Linux only.
+    pub no_secret_portal_key: bool,
     /// Where downloads go. `None` means `~/Downloads`.
     pub download_dir: Option<std::path::PathBuf>,
     /// Languages to spell check, like `en-US`. Empty leaves it to Chromium.
@@ -64,6 +69,7 @@ impl Default for RuntimeOptions {
             extensions: Vec::new(),
             use_keychain: false,
             keychain_item: None,
+            no_secret_portal_key: false,
             download_dir: None,
             spellcheck_languages: Vec::new(),
             accept_languages: Vec::new(),
