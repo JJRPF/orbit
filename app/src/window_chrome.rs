@@ -572,3 +572,208 @@ pub fn set_ground(window: &Window, color: Option<u32>) {
 
 #[cfg(not(target_os = "macos"))]
 pub fn set_ground(_window: &Window, _color: Option<u32>) {}
+
+/// What a see-through panel over the browser window is. On the Mac it is a
+/// pop-up laid exactly over the window. Wayland cannot place a window, so
+/// elsewhere it is a floating child of the browser window: a tiling compositor
+/// floats a window that has a parent, keeps it on the parent's workspace, and
+/// takes its keyboard focus back like any other window's. (A layer-shell
+/// surface over the screen was tried: it stays up across workspaces.)
+pub fn overlay_kind() -> gpui::WindowKind {
+    floating_kind()
+}
+
+/// Whether an extension's popup is drawn inside the browser window, as a
+/// popover under its button, rather than in a window of its own. Wayland
+/// cannot put a window under a button, a compositor treats a window of its own
+/// as an app's (Omarchy gives every floating one a title bar), and a desktop
+/// whose focus follows the pointer takes the focus back from it, which closes
+/// it, as soon as the pointer moves. Pages are drawn off-screen there anyway.
+pub fn popups_in_window() -> bool {
+    cfg!(target_os = "linux")
+}
+
+/// A little window that stays in front of the one it came from. A tiling
+/// compositor floats a window that has a parent.
+pub fn floating_kind() -> gpui::WindowKind {
+    if cfg!(target_os = "linux") {
+        gpui::WindowKind::Floating
+    } else {
+        gpui::WindowKind::PopUp
+    }
+}
+
+/// `radius`, or nothing where the desktop draws square windows: a card with
+/// round corners inside a square window looks out of place. Only Hyprland
+/// says so, and only by asking it once.
+pub fn corner(radius: f32) -> f32 {
+    #[cfg(target_os = "linux")]
+    {
+        static SQUARE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let square = *SQUARE.get_or_init(|| {
+            std::process::Command::new("hyprctl")
+                .args(["getoption", "-j", "decoration:rounding"])
+                .output()
+                .ok()
+                .and_then(|out| String::from_utf8(out.stdout).ok())
+                .is_some_and(|json| json.contains("\"int\": 0"))
+        });
+        if square {
+            return 0.;
+        }
+    }
+    radius
+}
+
+/// The class of the see-through panels laid over a browser window, so a
+/// desktop can treat them differently from a window. None on the Mac.
+pub const OVERLAY_APP_ID: &str = "com.browsewithorbit.app.popup";
+
+pub fn overlay_app_id() -> Option<String> {
+    cfg!(target_os = "linux").then(|| OVERLAY_APP_ID.to_string())
+}
+
+/// A panel is the size of its window so that it lines up with it, and
+/// Hyprland would animate it in, blur what is behind it, dim, outline and
+/// shadow it like a window of its own. Where it is Hyprland, asks it not to
+/// for this class alone. The rule lasts until the config is reloaded; add it
+/// to the config to keep it (docs/linux.md).
+pub fn tame_overlays() {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        let rule = format!(
+            "hl.window_rule({{ match = {{ class = \"^{}$\" }}, no_anim = true, no_blur = true, no_dim = true, no_shadow = true, border_size = 0, rounding = 0 }})",
+            OVERLAY_APP_ID.replace('.', "\\\\.")
+        );
+        let _ = std::process::Command::new("hyprctl")
+            .args(["eval", &rule])
+            .output();
+        keep_pointer_through_panels();
+    }
+}
+
+/// Whether the desktop tiles windows, and draws or does without their
+/// controls itself: Hyprland, Sway, i3 and niri say so in the environment.
+pub fn tiling() -> bool {
+    cfg!(target_os = "linux")
+        && [
+            "HYPRLAND_INSTANCE_SIGNATURE",
+            "SWAYSOCK",
+            "I3SOCK",
+            "NIRI_SOCKET",
+        ]
+        .into_iter()
+        .any(|name| std::env::var_os(name).is_some())
+}
+
+/// Hyprland moves the pointer to the middle of the window that gets the focus
+/// back when a panel closes, so a click outside the panel sends the pointer
+/// away from where it was clicked. Watches for panels opening and closing,
+/// and puts the pointer back. A thread for the life of the app.
+#[cfg(target_os = "linux")]
+fn keep_pointer_through_panels() {
+    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+    use std::os::unix::net::UnixStream;
+    use std::time::{Duration, Instant};
+
+    let (Some(runtime), Ok(signature)) = (
+        std::env::var_os("XDG_RUNTIME_DIR"),
+        std::env::var("HYPRLAND_INSTANCE_SIGNATURE"),
+    ) else {
+        return;
+    };
+    let dir = std::path::Path::new(&runtime).join("hypr").join(signature);
+    let cursor = {
+        let command = dir.join(".socket.sock");
+        move || -> Option<(i64, i64)> {
+            let mut stream = UnixStream::connect(&command).ok()?;
+            stream.write_all(b"j/cursorpos").ok()?;
+            let mut reply = String::new();
+            stream.read_to_string(&mut reply).ok()?;
+            let number = |key: &str| -> Option<i64> {
+                let rest = reply.split(&format!("\"{key}\":")).nth(1)?.trim_start();
+                let end = rest
+                    .find(|c: char| !(c.is_ascii_digit() || c == '-'))
+                    .unwrap_or(rest.len());
+                rest[..end].parse().ok()
+            };
+            Some((number("x")?, number("y")?))
+        }
+    };
+    let events = dir.join(".socket2.sock");
+    std::thread::spawn(move || {
+        let Ok(stream) = UnixStream::connect(&events) else {
+            return;
+        };
+        let mut open: Vec<String> = Vec::new();
+        // Where the pointer was, and since when it has been there.
+        let mut rest = cursor().map(|at| (at, Instant::now()));
+        let mut last_moved: Option<((i64, i64), Instant)> = rest;
+        stream
+            .set_read_timeout(Some(Duration::from_millis(40)))
+            .ok();
+        let mut lines = BufReader::new(stream);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let read = lines.read_line(&mut line);
+            let hear = matches!(read, Ok(n) if n > 0);
+            if matches!(read, Ok(0)) {
+                return;
+            }
+            if !open.is_empty() {
+                // Sampled while a panel is up, to know where it was.
+                if let Some(now) = cursor() {
+                    if last_moved.map(|(at, _)| at) != Some(now) {
+                        rest = last_moved;
+                        last_moved = Some((now, Instant::now()));
+                    }
+                }
+            }
+            if !hear {
+                continue;
+            }
+            let event = line.trim_end();
+            if let Some(args) = event.strip_prefix("openwindow>>") {
+                let mut parts = args.splitn(4, ',');
+                let (address, class) = (parts.next(), parts.nth(1));
+                if let (Some(address), Some(class)) = (address, class) {
+                    if class == OVERLAY_APP_ID {
+                        if open.is_empty() {
+                            last_moved = cursor().map(|at| (at, Instant::now()));
+                            rest = last_moved;
+                        }
+                        open.push(address.to_string());
+                    }
+                }
+            } else if let Some(address) = event.strip_prefix("closewindow>>") {
+                if let Some(at) = open.iter().position(|a| a == address) {
+                    open.remove(at);
+                    // The pointer where it was before it jumped: the last
+                    // place it rested for a moment.
+                    let before = match (last_moved, rest) {
+                        (Some((now, since)), Some((was, _)))
+                            if since.elapsed() < Duration::from_millis(150) =>
+                        {
+                            let _ = now;
+                            Some(was)
+                        }
+                        (Some((now, _)), _) => Some(now),
+                        _ => None,
+                    };
+                    std::thread::sleep(Duration::from_millis(60));
+                    if let (Some((x, y)), Some(now)) = (before, cursor()) {
+                        if (now.0 - x).abs() > 3 || (now.1 - y).abs() > 3 {
+                            let _ = std::process::Command::new("hyprctl")
+                                .args([
+                                    "dispatch",
+                                    &format!("hl.dsp.cursor.move({{ x = {x}, y = {y} }})"),
+                                ])
+                                .output();
+                        }
+                    }
+                }
+            }
+        }
+    });
+}

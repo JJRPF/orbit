@@ -27,7 +27,7 @@ use gpui::{
     ImageSource, InteractiveElement, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
     MouseMoveEvent, RenderImage, Role, ScrollWheelEvent, SharedString, Stateful, StyledText,
     Subscription, Task, TouchPhase, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
-    WindowKind, WindowOptions,
+    WindowOptions,
 };
 use gpui_cef::{CrashKind, EditCommand, Webview, WebviewOptions, Zoom};
 
@@ -56,6 +56,7 @@ mod notice;
 mod notifications;
 mod onboarding;
 mod page_events;
+mod page_menu;
 mod page_requests;
 mod page_ui;
 mod pages;
@@ -711,6 +712,8 @@ pub struct BrowserWindow {
     space_tip_wait: Option<Task<()>>,
     /// The tab whose right-click menu is open, and where it was clicked.
     tab_menu: Option<(u64, gpui::Point<Pixels>)>,
+    /// A page's right-click menu, where Orbit draws it (off the Mac).
+    page_menu: Option<Entity<page_menu::PageMenuView>>,
     /// The tab row under the pointer.
     hovered_tab: Option<u64>,
     space_switch: Option<SpaceSwitch>,
@@ -843,6 +846,7 @@ impl BrowserWindow {
             spaces: Vec::new(),
             current: 0,
             tab_menu: None,
+            page_menu: None,
             hovered_tab: None,
             active: None,
             recent: Vec::new(),
@@ -1216,11 +1220,12 @@ impl BrowserWindow {
         // Toggling while peeking keeps the sidebar out for good.
         // The page then makes room for it, from under the floating sidebar.
         let shown = self.sidebar_visible();
+        let keep = self.peeking && !self.show_sidebar;
         let (from, _) = self.sidebar_progress();
         let (dock_from, _) = self.dock_progress();
         self.peeking = false;
         self.peek_task = None;
-        self.show_sidebar = !shown;
+        self.show_sidebar = keep || !shown;
         self.dock_slide = Some(SidebarSlide {
             start: Instant::now(),
             from: dock_from,
@@ -1561,7 +1566,7 @@ impl BrowserWindow {
             accelerated: crate::dev::var("ORBIT_CPU_FRAMES").is_err(),
             // The page is the card: same 12px rounding, no border around it,
             // so no sliver of anything shows at its corners.
-            corner_radius: PAGE_RADIUS,
+            corner_radius: crate::window_chrome::corner(PAGE_RADIUS),
             context_menu: Some(page_ui::context_menu),
             answers_requests: true,
             ..WebviewOptions::url(url)
@@ -1811,7 +1816,13 @@ impl BrowserWindow {
         self.remember_closed(vec![closed], cx);
         if pinned {
             self.save_spaces(cx);
-            self.show_toast("Removed. ⌘Z brings it back.", cx);
+            self.show_toast(
+                &format!(
+                    "Removed. {} brings it back.",
+                    crate::style::shortcut_hint("⌘Z")
+                ),
+                cx,
+            );
         }
     }
 
@@ -2285,8 +2296,9 @@ impl BrowserWindow {
         if cleared > 0 {
             self.show_toast(
                 format!(
-                    "Cleared {cleared} tab{}. ⌘Z brings {} back.",
+                    "Cleared {cleared} tab{}. {} brings {} back.",
                     if cleared == 1 { "" } else { "s" },
+                    crate::style::shortcut_hint("⌘Z"),
                     if cleared == 1 { "it" } else { "them" }
                 ),
                 cx,
@@ -2399,8 +2411,14 @@ impl BrowserWindow {
         let message = format!("Delete “{}”?", space.name);
         let detail = match space.tabs.len() {
             0 => "It has no tabs.".to_string(),
-            1 => "Its tab will be closed. ⌘⇧T reopens it.".to_string(),
-            count => format!("Its {count} tabs will be closed. ⌘⇧T reopens them."),
+            1 => format!(
+                "Its tab will be closed. {} reopens it.",
+                crate::style::shortcut_hint("⌘⇧T")
+            ),
+            count => format!(
+                "Its {count} tabs will be closed. {} reopens them.",
+                crate::style::shortcut_hint("⌘⇧T")
+            ),
         };
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
@@ -2771,7 +2789,8 @@ impl BrowserWindow {
             titlebar: None,
             focus: true,
             show: true,
-            kind: WindowKind::PopUp,
+            kind: crate::window_chrome::overlay_kind(),
+            app_id: crate::window_chrome::overlay_app_id(),
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,
@@ -2950,7 +2969,7 @@ impl BrowserWindow {
         };
         let Some(field) = field else {
             if let Some(webview) = self.active_webview() {
-                webview.read(cx).edit(command);
+                webview.read(cx).edit(command, cx);
             }
             return;
         };
@@ -3194,6 +3213,63 @@ impl BrowserWindow {
         })
     }
 
+    /// Close, minimize and maximize, for a desktop whose windows have none of
+    /// their own, in the sidebar's top strip where the Mac has its traffic
+    /// lights. A tiling desktop has its own, and has none of these.
+    fn render_window_controls(&self) -> impl IntoElement {
+        let control = |id: &'static str,
+                       icon_name: &'static str,
+                       label: &'static str,
+                       color: u32,
+                       on_click: fn(&mut Window, &mut App)| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .size(px(13.))
+                .bg(rgba(color))
+                .child(
+                    div()
+                        .opacity(0.)
+                        .group_hover("window-controls", |glyph| glyph.opacity(1.))
+                        .child(icon(icon_name, rgba(0x000000a0))),
+                )
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, window, cx| on_click(window, cx))
+                .aria_label(label)
+        };
+        div()
+            .group("window-controls")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(10.))
+            .pr(px(6.))
+            .child(control(
+                "close-window",
+                "x",
+                "Close",
+                0xff5f57ff,
+                |window, cx| crate::close_window(window, cx),
+            ))
+            .child(control(
+                "minimize-window",
+                "minus",
+                "Minimize",
+                0xfebc2eff,
+                |window, _| window.minimize_window(),
+            ))
+            .child(control(
+                "maximize-window",
+                "square",
+                "Maximize",
+                0x28c840ff,
+                |window, _| window.zoom_window(),
+            ))
+    }
+
     /// Back, forward, and reload/stop.
     fn render_nav_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (can_go_back, can_go_forward, has_page) = match self.active_webview() {
@@ -3319,9 +3395,19 @@ impl BrowserWindow {
                 .child(self.render_sidebar_toggle(cx))
                 .child(div().flex_1())
                 .child(self.render_nav_buttons(cx)),
+            // Where there are no traffic lights, there is nothing to leave
+            // room for: the toggle takes the left, as in fullscreen.
+            SidebarLayout::Window if cfg!(not(target_os = "macos")) => strip
+                .when(
+                    !self.onboarding && crate::settings::current().window_controls,
+                    |strip| strip.child(self.render_window_controls()),
+                )
+                .child(self.render_sidebar_toggle(cx))
+                .child(div().flex_1())
+                .child(self.render_nav_buttons(cx)),
             SidebarLayout::Window => strip
                 .justify_end()
-                .pl(px(TRAFFIC_LIGHTS_WIDTH - self.sidebar_inset))
+                .pl(px((TRAFFIC_LIGHTS_WIDTH - self.sidebar_inset).max(0.)))
                 .child(self.render_sidebar_toggle(cx))
                 .child(self.render_nav_buttons(cx)),
         }
@@ -4788,8 +4874,8 @@ impl BrowserWindow {
         // An agent's page is a card on the window's glass as a page beside a
         // sidebar is, though it has none.
         let page_radius = match self.is_agent() {
-            true => PAGE_RADIUS,
-            false => PAGE_RADIUS * docked,
+            true => crate::window_chrome::corner(PAGE_RADIUS),
+            false => crate::window_chrome::corner(PAGE_RADIUS) * docked,
         };
         // What the page or the browser has to say, as cards over the page.
         let notices: Vec<AnyElement> = [
@@ -5200,6 +5286,7 @@ impl BrowserWindow {
             .children(self.render_extension_panel(window, cx))
             // After the page, so it is on top of it while floating.
             .children(sidebar)
+            .children(self.render_extension_popup(window, cx))
             // What the hole for a tab in hand shows around the tab: its own
             // color, not the dark under the page. The tab is drawn where
             // the pointer is now and the hole where it was a frame ago.
@@ -5217,6 +5304,7 @@ impl BrowserWindow {
                     .bg(rgba(self.space().theme.tint().0 << 8 | 0xff))
             }))
             .children((docked >= 1.).then(|| self.render_sidebar_resize_handle(cx)))
+            .children(self.page_menu.clone())
     }
 }
 

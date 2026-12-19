@@ -7,7 +7,7 @@
 use gpui::{
     div, point, prelude::*, px, rgba, App, Context, Div, ElementId, EventEmitter, FocusHandle,
     FontWeight, KeyDownEvent, MouseButton, Pixels, Point, Role, SharedString, Stateful,
-    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
 use gpui_cef::{PageSecurity, SiteCertificate};
 
@@ -438,7 +438,8 @@ impl BrowserWindow {
             titlebar: None,
             focus: true,
             show: true,
-            kind: WindowKind::PopUp,
+            kind: crate::window_chrome::overlay_kind(),
+            app_id: crate::window_chrome::overlay_app_id(),
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,

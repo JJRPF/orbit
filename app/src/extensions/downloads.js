@@ -13,7 +13,7 @@ const button = (label, action, key) => {
 const controls = ({ key, state }) => {
   if (state === 'active') return [button('Pause', 'pause', key), button('Cancel', 'cancel', key)];
   if (state === 'paused') return [button('Resume', 'resume', key), button('Cancel', 'cancel', key)];
-  if (state === 'complete') return [button('Open', 'open', key), button('Show in Finder', 'reveal', key), button('Remove', 'forget', key)];
+  if (state === 'complete') return [button('Open', 'open', key), button('Show in {{file_manager}}', 'reveal', key), button('Remove', 'forget', key)];
   return [button('Remove', 'forget', key)];
 };
 

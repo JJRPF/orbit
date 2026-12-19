@@ -46,12 +46,27 @@ futures = "0.3"
 # bar. The SQLite that comes with macOS, so nothing has to be compiled or
 # shipped.
 rusqlite = "0.32"
+libc = "0.2"
 
 [dev-dependencies]
 # Signing test packages: `ring` can check an RSA signature but not make a key.
 rsa = { version = "0.9", features = ["sha2"] }
 rand = "0.8"
 libc = "0.2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# gpui's Linux windowing: Wayland where there is one, X11 (or XWayland) otherwise.
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+cef = { workspace = true, features = ["build-util"] }
+# Orbit's own keyring entry (keyring.rs): the secret portal and Chromium's
+# Secret Service entry over D-Bus, and opening values encrypted with the
+# latter (AES-128-CBC, which `ring` does not do).
+zbus = "5"
+aes = "0.8"
+cbc = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 cef = { workspace = true, features = ["build-util"] }
@@ -64,4 +79,3 @@ block2 = "0.6"
 objc2-user-notifications = "0.3"
 # The screen share picker: listing windows and drawing their thumbnails.
 core-foundation = "0.10"
-libc = "0.2"

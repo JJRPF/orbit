@@ -11,7 +11,11 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(not(target_os = "macos"))]
+pub(crate) use super::stubs::PixelBuffer;
 use cef::{Browser, BrowserHost, ImplBrowser};
+#[cfg(target_os = "macos")]
+pub(crate) use core_video::pixel_buffer::CVPixelBuffer as PixelBuffer;
 use gpui::{px, size, Bounds, CursorStyle, Pixels, RenderImage, Size};
 
 thread_local! {
@@ -45,7 +49,7 @@ pub(crate) fn typed_into_a_page() {
 /// The most recent frame handed over by CEF.
 pub(crate) enum Frame {
     /// From `on_accelerated_paint`: a GPU texture referenced in place.
-    Accelerated(core_video::pixel_buffer::CVPixelBuffer),
+    Accelerated(PixelBuffer),
     /// From `on_paint`: BGRA pixels copied on the CPU.
     Cpu(Arc<RenderImage>),
 }
@@ -100,6 +104,10 @@ pub(crate) struct Shared {
     reported_size: Cell<Size<Pixels>>,
     /// The scale factor reported by `RenderHandler::get_screen_info`.
     scale_factor: Cell<f32>,
+    /// The scale factor CEF last asked for, through `screen_info`.
+    scale_asked: Cell<f32>,
+    /// The first layout has told the scale: it is not news.
+    scale_known: Cell<bool>,
     /// The latest frame of the page itself.
     view: FrameSlot,
     /// The latest frame of the popup layer, and where to draw it.
@@ -135,6 +143,9 @@ pub(crate) struct Shared {
     browser: RefCell<Option<Browser>>,
     /// Messages the page posted, waiting for the pump to emit them.
     messages: RefCell<Vec<String>>,
+    /// A page's copy on its way to gpui's clipboard.
+    #[cfg(target_os = "linux")]
+    page_clipboard: super::clipboard::PageClipboard,
     /// Everything else the application should hear, in the same way.
     events: RefCell<Vec<crate::WebviewEvent>>,
     /// The webview is letting go of the browser, so `do_close` should finish
@@ -210,6 +221,8 @@ impl Shared {
             view_size: Cell::new(size(px(800.), px(600.))),
             reported_size: Cell::new(size(px(800.), px(600.))),
             scale_factor: Cell::new(1.),
+            scale_asked: Cell::new(1.),
+            scale_known: Cell::new(false),
             view: FrameSlot::default(),
             popup: FrameSlot::default(),
             popup_visible: Cell::new(false),
@@ -227,6 +240,8 @@ impl Shared {
             received_frame: Cell::new(false),
             browser: RefCell::new(None),
             messages: RefCell::new(Vec::new()),
+            #[cfg(target_os = "linux")]
+            page_clipboard: Default::default(),
             events: RefCell::new(Vec::new()),
             closing: Cell::new(false),
             popup_template: RefCell::new(None),
@@ -283,6 +298,11 @@ impl Shared {
     pub(crate) fn push_message(&self, message: String) {
         self.messages.borrow_mut().push(message);
         self.dirty.set(true);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn page_clipboard(&self) -> &super::clipboard::PageClipboard {
+        &self.page_clipboard
     }
 
     /// The messages posted since the last call.
@@ -398,6 +418,11 @@ impl Shared {
             return;
         }
         self.bounds.set(bounds);
+        // The scale the window has from the start is what pages are zoomed
+        // for: only a change after that is news to them.
+        if !self.scale_known.replace(true) {
+            self.scale_asked.set(scale_factor);
+        }
 
         let new_size = size(
             px(f32::from(bounds.size.width).max(1.)),
@@ -499,6 +524,45 @@ impl Shared {
 
     pub(crate) fn scale_factor(&self) -> f32 {
         self.scale_factor.get()
+    }
+
+    /// How many pixels the view CEF is told about has to a DIP. On Linux the
+    /// view is the window's size in device pixels, shown with the page zoomed
+    /// to match, because Chromium's off-screen frames come out at one pixel
+    /// per view pixel whatever scale it is told.
+    pub(crate) fn view_scale(&self) -> f32 {
+        if cfg!(target_os = "macos") {
+            1.
+        } else {
+            self.scale_factor.get()
+        }
+    }
+
+    /// The scale Chromium is told. Linux gets 1, and the view is made as big
+    /// as the window is in device pixels instead (see [`Self::view_scale`]).
+    pub(crate) fn paint_scale(&self) -> f32 {
+        if cfg!(target_os = "macos") {
+            self.scale_factor.get()
+        } else {
+            1.
+        }
+    }
+
+    /// The scale the view was last told, if it has changed since: what a
+    /// window gets when it moves to another screen, or from the compositor
+    /// after the browser was made.
+    pub(crate) fn scale_news(&self) -> Option<f32> {
+        let now = self.scale_factor.get();
+        let before = self.scale_asked.replace(now);
+        ((before - now).abs() >= f32::EPSILON).then_some(before)
+    }
+
+    /// Says the page's zoom is right for the scale it is at now, so a scale
+    /// change it was just set for is not news to the pump. Without this, a
+    /// page whose zoom `settle_zoom` set as the window landed on its display
+    /// gets the change added on top of it, and shows a scale too big.
+    pub(crate) fn zoom_settled(&self) {
+        self.scale_asked.set(self.scale_factor.get());
     }
 
     pub(crate) fn put_frame(&self, frame: Frame) {
@@ -758,8 +822,8 @@ impl Shared {
     /// callback returns. See [`super::copy`].
     pub(crate) fn copy_accelerated_frame(
         &self,
-        source: &core_video::pixel_buffer::CVPixelBuffer,
-    ) -> Result<core_video::pixel_buffer::CVPixelBuffer, String> {
+        source: &PixelBuffer,
+    ) -> Result<PixelBuffer, String> {
         let mut copier = self.copier.borrow_mut();
         let copier = match copier.as_mut() {
             Some(copier) => copier,
@@ -1154,6 +1218,24 @@ mod tests {
         shared.set_layout(bounds(0., 0., 640., 480.), 2., None);
         assert!(shared.take_resized());
         assert_eq!(shared.scale_factor(), 2.);
+    }
+
+    #[test]
+    fn a_settled_zoom_is_not_a_scale_change() {
+        let shared = Shared::new("about:blank".into());
+        shared.set_layout(bounds(0., 0., 640., 480.), 1., None);
+        assert!(shared.take_resized());
+
+        // The window lands on a Retina display: the page is owed a zoom for
+        // it, and the pump is the one to add it...
+        shared.set_layout(bounds(0., 0., 640., 480.), 2., None);
+        assert_eq!(shared.scale_news(), Some(1.));
+
+        // ...unless the page's zoom was just set for the scale it is now on.
+        // Then the change is already accounted for, and adding it again would
+        // leave the page a whole scale too big.
+        shared.zoom_settled();
+        assert_eq!(shared.scale_news(), None);
     }
 
     #[test]

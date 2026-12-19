@@ -187,7 +187,7 @@ impl Webview {
     pub fn inspect_at(&self, _x: i32, _y: i32) {}
 
     /// Runs an editing command (no-op).
-    pub fn edit(&self, _command: crate::EditCommand) {}
+    pub fn edit(&self, _command: crate::EditCommand, _cx: &gpui::App) {}
 
     /// Shows or hides the page (no-op).
     pub fn set_hidden(&self, _hidden: bool) {}
@@ -251,6 +251,9 @@ impl Webview {
     pub fn page_requests(&self) -> Vec<crate::PageRequest> {
         Vec::new()
     }
+
+    /// Menus are never drawn by the application on this backend.
+    pub fn answer_context_menu(&self, _id: u64, _command: Option<i32>, _cx: &gpui::App) {}
 
     /// Not supported on this backend.
     pub fn answer_page_request(&self, _id: u64, _answer: crate::PageAnswer) {}

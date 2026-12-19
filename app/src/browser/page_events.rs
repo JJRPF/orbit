@@ -125,6 +125,18 @@ impl BrowserWindow {
             WebviewEvent::Fullscreen(fullscreen) => {
                 self.on_page_fullscreen(tab_id, *fullscreen, window, cx)
             }
+            WebviewEvent::ContextMenu(menu) => {
+                if let Some(page) = self.page_of(tab_id) {
+                    super::page_menu::show(
+                        self,
+                        |this: &mut Self| &mut this.page_menu,
+                        page,
+                        menu.clone(),
+                        window,
+                        cx,
+                    );
+                }
+            }
             WebviewEvent::ContextCommand { command, target } => {
                 let page = self.page_of(tab_id);
                 self.on_context_command(tab_id, page, *command, target, window, cx)

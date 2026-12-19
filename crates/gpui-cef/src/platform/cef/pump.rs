@@ -29,20 +29,10 @@
 
 use std::{
     cell::{Cell, RefCell},
-    ffi::c_void,
     rc::Rc,
-    sync::atomic::{AtomicPtr, AtomicU64, Ordering},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
-use core_foundation::{
-    base::TCFType,
-    date::CFAbsoluteTimeGetCurrent,
-    runloop::{
-        kCFRunLoopCommonModes, CFRunLoop, CFRunLoopGetMain, CFRunLoopTimer, CFRunLoopTimerContext,
-        CFRunLoopTimerGetNextFireDate, CFRunLoopTimerRef, CFRunLoopTimerSetNextFireDate,
-        CFRunLoopWakeUp,
-    },
-};
 use gpui::{AnyWindowHandle, AppContext as _, AsyncApp, WeakEntity};
 
 use super::{
@@ -88,9 +78,18 @@ fn last_work() -> f64 {
 /// producing frames altogether while the window keeps resizing.
 const CATCH_UP_INTERVAL: f64 = 0.008;
 
-/// The pump's timer, so it can be pulled forward from any thread. Set once
-/// when the pump starts; the timer lives for the rest of the process.
-static TIMER: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+/// The pump's timer, which can be pulled forward from any thread: a
+/// `CFRunLoopTimer` on macOS, a task on gpui's executor elsewhere.
+#[cfg(target_os = "macos")]
+use mac_timer as timer;
+#[cfg(not(target_os = "macos"))]
+use task_timer as timer;
+
+/// Seconds, from a clock that only moves forward. Anything that is compared
+/// with [`timer::next_fire`] is in these.
+fn now() -> f64 {
+    timer::now()
+}
 
 /// Gets rid of a closed page's native view on the next tick.
 pub(crate) fn dispose(view: NativeView) {
@@ -120,30 +119,25 @@ enum Disposal {
 /// resize wants handling right away: each hop that waits for the regular
 /// 16ms tick shows up as the page lagging behind the window edge.
 pub(crate) fn schedule(delay: f64) {
-    let timer = TIMER.load(Ordering::Acquire) as CFRunLoopTimerRef;
-    if timer.is_null() {
+    if !timer::running() {
         return;
     }
     // Never later than the regular tick would have run anyway: an idle tick
     // at the latest, and a busy one is never further out than this.
     let delay = delay.clamp(0., IDLE_INTERVAL);
-    // SAFETY: the timer is never released, and CFRunLoop's timer and wake-up
-    // calls are thread-safe.
-    unsafe {
-        let now = CFAbsoluteTimeGetCurrent();
-        // Work for now keeps the pump at full pace for a while. Work CEF has
-        // put off is only a time to wake at.
-        if delay <= INTERVAL {
-            note_work(now);
-        }
-        let wanted = now + delay;
-        // Only ever pull the tick earlier. CEF asks constantly, and pushing
-        // the fire date out on every request postpones the tick indefinitely:
-        // CEF then stops painting until it goes quiet.
-        if wanted < CFRunLoopTimerGetNextFireDate(timer) {
-            CFRunLoopTimerSetNextFireDate(timer, wanted);
-            CFRunLoopWakeUp(CFRunLoopGetMain());
-        }
+    let now = now();
+    // Work for now keeps the pump at full pace for a while. Work CEF has
+    // put off is only a time to wake at.
+    if delay <= INTERVAL {
+        note_work(now);
+    }
+    let wanted = now + delay;
+    // Only ever pull the tick earlier. CEF asks constantly, and pushing
+    // the fire date out on every request postpones the tick indefinitely:
+    // CEF then stops painting until it goes quiet.
+    if wanted < timer::next_fire() {
+        timer::set_next_fire(wanted);
+        timer::wake();
     }
 }
 
@@ -195,9 +189,7 @@ pub(crate) fn begin_quit(finished: fn()) {
     QUIT_FINISHED.with(|slot| slot.set(Some(finished)));
     QUIT.with(|quit| {
         if quit.get() == Quit::Running {
-            quit.set(Quit::Closing {
-                since: unsafe { CFAbsoluteTimeGetCurrent() },
-            });
+            quit.set(Quit::Closing { since: now() });
         }
     });
     if PUMP.with(|slot| slot.borrow().is_none()) {
@@ -271,8 +263,6 @@ struct PumpState {
 }
 
 struct Pump {
-    // The timer is never removed, but keep it so its lifetime is explicit.
-    _timer: CFRunLoopTimer,
     // What the timer's context points at. Has to outlive the timer.
     state: Rc<PumpState>,
 }
@@ -340,39 +330,13 @@ pub(crate) fn register(
 impl Pump {
     fn start() -> Self {
         let state = Rc::new(PumpState::default());
-
-        let mut context = CFRunLoopTimerContext {
-            version: 0,
-            info: Rc::as_ptr(&state) as *mut c_void,
-            retain: None,
-            release: None,
-            copyDescription: None,
-        };
-
-        let now = unsafe { CFAbsoluteTimeGetCurrent() };
-        let timer = CFRunLoopTimer::new(now + INTERVAL, INTERVAL, 0, 0, on_tick, &mut context);
-
-        unsafe {
-            CFRunLoop::get_main().add_timer(&timer, kCFRunLoopCommonModes);
-        }
-        TIMER.store(
-            timer.as_concrete_TypeRef() as *mut c_void,
-            Ordering::Release,
-        );
-
-        Self {
-            _timer: timer,
-            state,
-        }
+        timer::start(&state);
+        Self { state }
     }
 }
 
-extern "C" fn on_tick(_timer: core_foundation::runloop::CFRunLoopTimerRef, info: *mut c_void) {
-    if info.is_null() {
-        return;
-    }
-    let state = unsafe { &*(info as *const PumpState) };
-
+/// One tick: what the timer runs.
+fn on_tick(state: &PumpState) {
     if quit_finished() {
         return;
     }
@@ -473,26 +437,22 @@ fn gpui_still_runs(cx: &AsyncApp) -> bool {
 /// asked for work in a while. Set from inside the tick, CFRunLoop keeps the
 /// new date instead of adding the timer's own interval.
 fn slow_down_when_idle() {
-    let timer = TIMER.load(Ordering::Acquire) as CFRunLoopTimerRef;
-    if timer.is_null() {
+    if !timer::running() {
         return;
     }
-    // SAFETY: as in `schedule`.
-    unsafe {
-        let now = CFAbsoluteTimeGetCurrent();
-        let seen = last_work();
-        if now - seen < IDLE_AFTER {
-            return;
-        }
-        let next = now + IDLE_INTERVAL;
-        if CFRunLoopTimerGetNextFireDate(timer) < next {
-            CFRunLoopTimerSetNextFireDate(timer, next);
-        }
-        // Work asked for from another thread in the meantime must not wait
-        // for the slow tick.
-        if last_work() != seen {
-            CFRunLoopTimerSetNextFireDate(timer, now);
-        }
+    let now = now();
+    let seen = last_work();
+    if now - seen < IDLE_AFTER {
+        return;
+    }
+    let next = now + IDLE_INTERVAL;
+    if timer::next_fire() < next {
+        timer::set_next_fire(next);
+    }
+    // Work asked for from another thread in the meantime must not wait
+    // for the slow tick.
+    if last_work() != seen {
+        timer::set_next_fire(now);
     }
 }
 
@@ -507,7 +467,7 @@ fn tick_quitting(state: &PumpState, since: f64) {
             view.page.cancel_all();
         }
     }
-    let waited = unsafe { CFAbsoluteTimeGetCurrent() } - since;
+    let waited = now() - since;
     if super::handlers::live_browsers() == 0 || waited > QUIT_TIMEOUT {
         if waited > QUIT_TIMEOUT {
             log::warn!("browsers did not close in time; shutting down regardless");
@@ -533,6 +493,10 @@ fn tick_view(view: &View) {
 
     let stale = view.shared.take_stale_cpu_frames();
     let messages = view.shared.take_messages();
+    #[cfg(target_os = "linux")]
+    let copied = view.shared.page_clipboard().take_copied();
+    #[cfg(not(target_os = "linux"))]
+    let copied: Option<String> = None;
     let events = view.shared.take_events();
     let dirty = view.shared.take_dirty();
     if stale.is_empty() && !dirty {
@@ -547,6 +511,9 @@ fn tick_view(view: &View) {
         }
         for message in messages {
             cx.emit(crate::WebviewEvent::Message(message));
+        }
+        if let Some(text) = copied {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
         }
         for event in events {
             cx.emit(event);
@@ -596,6 +563,31 @@ fn tick_off_screen(view: &View) {
         if let Some(host) = view.shared.host() {
             use cef::ImplBrowserHost as _;
             log::trace!(target: "perf", "was_resized");
+            if let Some(before) = view.shared.scale_news() {
+                #[cfg(not(target_os = "macos"))]
+                {
+                    // The page was zoomed to the old scale's pixels.
+                    let now = view.shared.scale_factor();
+                    let level = host.zoom_level();
+                    // Per-host zoom is shared by every view of a site, so a
+                    // page made while gpui still reported another scale can
+                    // already be zoomed for this one (see `settle_zoom`).
+                    // Adding the difference then zooms it a whole scale too
+                    // far, and that is what is remembered next time.
+                    if let Some(zoomed) =
+                        super::zoom_after_scale_change(level, before, now)
+                    {
+                        host.set_zoom_level(zoomed);
+                        log::debug!(
+                            target: "perf",
+                            "zoom {level} -> {zoomed} for scale {before} -> {now}"
+                        );
+                        host.notify_screen_info_changed();
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                let _ = before;
+            }
             host.was_resized();
         }
     }
@@ -628,5 +620,169 @@ fn tick_off_screen(view: &View) {
     }
     if catching_up {
         schedule(CATCH_UP_INTERVAL);
+    }
+}
+
+/// The timer on macOS: a `CFRunLoopTimer` on the main run loop, in every mode.
+#[cfg(target_os = "macos")]
+mod mac_timer {
+    use std::{
+        ffi::c_void,
+        rc::Rc,
+        sync::atomic::{AtomicPtr, Ordering},
+    };
+
+    use core_foundation::{
+        base::TCFType,
+        date::CFAbsoluteTimeGetCurrent,
+        runloop::{
+            kCFRunLoopCommonModes, CFRunLoop, CFRunLoopGetMain, CFRunLoopTimer,
+            CFRunLoopTimerContext, CFRunLoopTimerGetNextFireDate, CFRunLoopTimerRef,
+            CFRunLoopTimerSetNextFireDate, CFRunLoopWakeUp,
+        },
+    };
+
+    use super::{PumpState, INTERVAL};
+
+    /// Set once when the pump starts; the timer lives for the rest of the
+    /// process.
+    static TIMER: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+    pub(super) fn now() -> f64 {
+        // SAFETY: a plain clock read.
+        unsafe { CFAbsoluteTimeGetCurrent() }
+    }
+
+    pub(super) fn running() -> bool {
+        !TIMER.load(Ordering::Acquire).is_null()
+    }
+
+    pub(super) fn next_fire() -> f64 {
+        // SAFETY: the timer is never released, and CFRunLoop's timer calls
+        // are thread-safe.
+        unsafe { CFRunLoopTimerGetNextFireDate(TIMER.load(Ordering::Acquire) as CFRunLoopTimerRef) }
+    }
+
+    pub(super) fn set_next_fire(at: f64) {
+        // SAFETY: as above.
+        unsafe {
+            CFRunLoopTimerSetNextFireDate(TIMER.load(Ordering::Acquire) as CFRunLoopTimerRef, at)
+        }
+    }
+
+    pub(super) fn wake() {
+        // SAFETY: as above.
+        unsafe { CFRunLoopWakeUp(CFRunLoopGetMain()) }
+    }
+
+    pub(super) fn start(state: &Rc<PumpState>) {
+        let mut context = CFRunLoopTimerContext {
+            version: 0,
+            info: Rc::as_ptr(state) as *mut c_void,
+            retain: None,
+            release: None,
+            copyDescription: None,
+        };
+        let timer = CFRunLoopTimer::new(now() + INTERVAL, INTERVAL, 0, 0, on_tick, &mut context);
+        // SAFETY: the main thread's run loop.
+        unsafe {
+            CFRunLoop::get_main().add_timer(&timer, kCFRunLoopCommonModes);
+        }
+        TIMER.store(
+            timer.as_concrete_TypeRef() as *mut c_void,
+            Ordering::Release,
+        );
+        // Never removed.
+        std::mem::forget(timer);
+    }
+
+    extern "C" fn on_tick(_timer: CFRunLoopTimerRef, info: *mut c_void) {
+        if info.is_null() {
+            return;
+        }
+        // SAFETY: the state `start` was given, alive as long as the pump.
+        super::on_tick(unsafe { &*(info as *const PumpState) });
+    }
+}
+
+/// The timer elsewhere: a task on gpui's foreground executor that sleeps until
+/// the pump's next date and runs a tick there. Any thread can move the date
+/// earlier, and wakes the task to see it.
+///
+/// Nobody holds gpui's `App` while a task is polled, so the tick runs with it
+/// free, as it does from a run loop timer.
+#[cfg(not(target_os = "macos"))]
+mod task_timer {
+    use std::{
+        rc::Rc,
+        sync::{
+            atomic::{AtomicBool, AtomicU64, Ordering},
+            Mutex, OnceLock,
+        },
+        time::{Duration, Instant},
+    };
+
+    use futures::{channel::mpsc, FutureExt as _, StreamExt as _};
+
+    use super::{PumpState, APP, INTERVAL};
+
+    static NEXT_FIRE: AtomicU64 = AtomicU64::new(0);
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    static WAKE: Mutex<Option<mpsc::UnboundedSender<()>>> = Mutex::new(None);
+
+    pub(super) fn now() -> f64 {
+        static START: OnceLock<Instant> = OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_secs_f64()
+    }
+
+    pub(super) fn running() -> bool {
+        RUNNING.load(Ordering::Acquire)
+    }
+
+    pub(super) fn next_fire() -> f64 {
+        f64::from_bits(NEXT_FIRE.load(Ordering::Acquire))
+    }
+
+    pub(super) fn set_next_fire(at: f64) {
+        NEXT_FIRE.store(at.to_bits(), Ordering::Release);
+    }
+
+    pub(super) fn wake() {
+        if let Some(sender) = WAKE.lock().unwrap().as_ref() {
+            let _ = sender.unbounded_send(());
+        }
+    }
+
+    pub(super) fn start(state: &Rc<PumpState>) {
+        let Some(cx) = APP.with(|slot| slot.borrow().clone()) else {
+            log::error!("the pump was started before the runtime");
+            return;
+        };
+        let (sender, mut woken) = mpsc::unbounded();
+        *WAKE.lock().unwrap() = Some(sender);
+        set_next_fire(now() + INTERVAL);
+        RUNNING.store(true, Ordering::Release);
+
+        let state = state.clone();
+        let executor = cx.background_executor().clone();
+        cx.foreground_executor()
+            .spawn(async move {
+                loop {
+                    let wait = (next_fire() - now()).max(0.);
+                    futures::select_biased! {
+                        _ = woken.next().fuse() => {}
+                        _ = executor.timer(Duration::from_secs_f64(wait)).fuse() => {}
+                    }
+                    if now() + 0.0005 < next_fire() {
+                        // Woken to look at a date that is still ahead.
+                        continue;
+                    }
+                    // Like a repeating timer: the next tick is one interval on
+                    // unless the tick itself, or CEF, says otherwise.
+                    set_next_fire(now() + INTERVAL);
+                    super::on_tick(&state);
+                }
+            })
+            .detach();
     }
 }

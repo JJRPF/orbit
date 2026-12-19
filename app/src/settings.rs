@@ -63,6 +63,9 @@ pub struct Settings {
     pub tab_sleep_minutes: Option<u64>,
     /// Whether a video being watched floats when its tab is left.
     pub float_videos: bool,
+    /// Whether the window controls sit in the sidebar's top strip, off the
+    /// Mac. Off to begin with on a tiling desktop, which has its own.
+    pub window_controls: bool,
     /// Whether agents outside Orbit may use it: Orbit then listens on its
     /// agent socket (see `crate::agent`). Off until the person turns it on,
     /// under Settings › Experimental (see [`EXPERIMENTAL`]).
@@ -97,6 +100,7 @@ impl Default for Settings {
             today_archive_hours: Some(DEFAULT_TODAY_ARCHIVE),
             tab_sleep_minutes: Some(DEFAULT_TAB_SLEEP),
             float_videos: true,
+            window_controls: !crate::window_chrome::tiling(),
             agents: false,
             link_routes: Vec::new(),
             onboarded: false,
@@ -212,6 +216,7 @@ impl Settings {
             }
         }
         settings.float_videos = boolean("float_videos", settings.float_videos);
+        settings.window_controls = boolean("window_controls", settings.window_controls);
         settings.agents = boolean("agents", settings.agents);
         if let Some(routes) = routes_from(&value["link_routes"]) {
             settings.link_routes = routes;
@@ -249,6 +254,7 @@ impl Settings {
             "today_archive_hours": self.today_archive_hours,
             "tab_sleep_minutes": self.tab_sleep_minutes,
             "float_videos": self.float_videos,
+            "window_controls": self.window_controls,
             "agents": self.agents,
             "link_routes": routes_json(&self.link_routes),
             "onboarded": self.onboarded,
@@ -310,6 +316,7 @@ impl Settings {
                     choice_from(value, TAB_SLEEP_CHOICES).ok_or_else(invalid)?;
             }
             "float_videos" => next.float_videos = flag()?,
+            "window_controls" => next.window_controls = flag()?,
             "agents" => next.agents = flag()?,
             "usage_counts" => next.usage_counts = Some(flag()?),
             "app_icon" => {
@@ -468,6 +475,7 @@ mod tests {
             today_archive_hours: None,
             tab_sleep_minutes: Some(60),
             float_videos: false,
+            window_controls: false,
             agents: true,
             link_routes: vec![LinkRoute {
                 site: "github.com/acme".into(),

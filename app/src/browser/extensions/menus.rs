@@ -59,7 +59,7 @@ fn free_shortcuts<'a>(
             let Some(keystroke) = command
                 .keystroke
                 .as_deref()
-                .and_then(|keys| Keystroke::parse(keys).ok())
+                .and_then(|keys| gpui_cef::parse_keystroke(keys).ok())
             else {
                 continue;
             };
@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn an_extension_never_gets_a_shortcut_of_the_browsers() {
         let commands = vec![command("tab", "cmd-t"), command("own", "cmd-shift-y")];
-        let reserved = Keystroke::parse("cmd-t").unwrap();
+        let reserved = gpui_cef::parse_keystroke("cmd-t").unwrap();
         let bound = free_shortcuts([("a", commands.as_slice())].into_iter(), |keys| {
             same_keys(keys, &reserved)
         });

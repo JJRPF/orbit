@@ -168,13 +168,30 @@ const NATIVE_HOSTS: [&str; 3] = [
     "com.1password.1password7",
     "com.8bit.bitwarden",
 ];
-/// Where those helpers register themselves: they know the big browsers, not
-/// Orbit, which looks only in `NativeMessagingHosts` in its own profile.
+/// Where those helpers register themselves, under `~/Library/Application
+/// Support`: they know the big browsers, not Orbit, which looks only in
+/// `NativeMessagingHosts` in its own profile.
+#[cfg(target_os = "macos")]
 const NATIVE_HOST_FOLDERS: [&str; 4] = [
     "Google/Chrome/NativeMessagingHosts",
     "Chromium/NativeMessagingHosts",
     "BraveSoftware/Brave-Browser/NativeMessagingHosts",
     "Microsoft Edge/NativeMessagingHosts",
+];
+/// The same on Linux, under `$XDG_CONFIG_HOME` (`~/.config`).
+#[cfg(not(target_os = "macos"))]
+const NATIVE_HOST_FOLDERS: [&str; 4] = [
+    "google-chrome/NativeMessagingHosts",
+    "chromium/NativeMessagingHosts",
+    "BraveSoftware/Brave-Browser/NativeMessagingHosts",
+    "microsoft-edge/NativeMessagingHosts",
+];
+/// Where helpers installed for every user register themselves on Linux, as
+/// 1Password does from its package. Read after the user's own folders.
+#[cfg(not(target_os = "macos"))]
+const SYSTEM_NATIVE_HOST_FOLDERS: [&str; 2] = [
+    "/etc/opt/chrome/native-messaging-hosts",
+    "/etc/chromium/native-messaging-hosts",
 ];
 
 /// A Manifest V3 extension that does the job of one Chromium no longer runs.
@@ -238,7 +255,7 @@ fn root() -> Option<PathBuf> {
 
 /// What the pages' `{{…}}` placeholders stand for: the browser's name, so it
 /// is spelled out only in `brand.rs`, and what the About page shows.
-fn placeholders() -> [(&'static str, String); 9] {
+fn placeholders() -> [(&'static str, String); 18] {
     let (cef, chromium) = gpui_cef::engine_version().unwrap_or(("unknown", "unknown"));
     [
         ("{{name}}", crate::brand::NAME.into()),
@@ -254,7 +271,41 @@ fn placeholders() -> [(&'static str, String); 9] {
         ),
         ("{{website_url}}", crate::brand::WEBSITE_URL.into()),
         ("{{scheme}}", crate::brand::SCHEME.into()),
+        // What the computer's own things are called.
+        ("{{this_computer}}", platform("this Mac", "this computer")),
+        (
+            "{{another_computer}}",
+            platform("another Mac", "another computer"),
+        ),
+        // On what only a Mac has.
+        ("{{mac_only}}", platform("", "hidden")),
+        // And on what the Mac does without.
+        ("{{linux_only}}", platform("hidden", "")),
+        ("{{os}}", platform("macOS", "Linux")),
+        // The key shortcuts start with.
+        ("{{mod}}", platform("⌘", "Ctrl+")),
+        (
+            "{{default_browser_help}}",
+            platform(
+                "macOS will ask you to confirm.",
+                "Links from other apps will open here.",
+            ),
+        ),
+        ("{{file_manager}}", platform("Finder", "your file manager")),
+        (
+            "{{system_settings}}",
+            platform("System Settings", "your system settings"),
+        ),
     ]
+}
+
+fn platform(mac: &str, elsewhere: &str) -> String {
+    if cfg!(target_os = "macos") {
+        mac
+    } else {
+        elsewhere
+    }
+    .into()
 }
 
 /// A page file with its placeholders filled in.
@@ -1511,14 +1562,10 @@ pub fn set_pinned(pins: &[String]) {
 /// Lets password managers reach their desktop apps. Chromium reads these from
 /// the profile, and the apps only ever write them for browsers they know.
 pub fn copy_native_hosts() {
-    let Some(home) = std::env::var_os("HOME") else {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         return;
     };
-    let support = PathBuf::from(home).join("Library/Application Support");
-    let folders: Vec<_> = NATIVE_HOST_FOLDERS
-        .iter()
-        .map(|folder| support.join(folder))
-        .collect();
+    let folders = native_host_folders(&home);
     let Some(target) = crate::prefs::profile_dir().map(|dir| dir.join("NativeMessagingHosts"))
     else {
         return;
@@ -1526,6 +1573,36 @@ pub fn copy_native_hosts() {
     if let Err(error) = copy_hosts_between(&folders, &target) {
         log::warn!("could not set up password manager helpers: {error}");
     }
+}
+
+/// The folders helpers register themselves in, the ones read first first.
+#[cfg(target_os = "macos")]
+fn native_host_folders(home: &Path) -> Vec<PathBuf> {
+    let support = home.join("Library/Application Support");
+    NATIVE_HOST_FOLDERS
+        .iter()
+        .map(|folder| support.join(folder))
+        .collect()
+}
+
+/// The folders helpers register themselves in, the ones read first first:
+/// the user's own under `$XDG_CONFIG_HOME`, then those for every user.
+#[cfg(not(target_os = "macos"))]
+fn native_host_folders(home: &Path) -> Vec<PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home.join(".config"));
+    native_host_folders_under(&config)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn native_host_folders_under(config: &Path) -> Vec<PathBuf> {
+    NATIVE_HOST_FOLDERS
+        .iter()
+        .map(|folder| config.join(folder))
+        .chain(SYSTEM_NATIVE_HOST_FOLDERS.iter().map(PathBuf::from))
+        .collect()
 }
 
 /// Copies each helper's registration from the first folder that has it. One
@@ -2072,6 +2149,23 @@ mod tests {
         assert!(!target.join("com.1password.1password.json").exists());
         assert!(!target.join("com.example.other.json").exists());
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn on_linux_helpers_are_looked_for_in_the_users_config_then_for_everyone() {
+        let folders = native_host_folders_under(Path::new("/home/a/.config"));
+        assert_eq!(
+            folders.first().unwrap(),
+            Path::new("/home/a/.config/google-chrome/NativeMessagingHosts")
+        );
+        assert!(folders.contains(&PathBuf::from(
+            "/home/a/.config/chromium/NativeMessagingHosts"
+        )));
+        assert_eq!(
+            folders.last().unwrap(),
+            Path::new("/etc/chromium/native-messaging-hosts")
+        );
     }
 
     fn reaching(manifest: Value) -> Info {

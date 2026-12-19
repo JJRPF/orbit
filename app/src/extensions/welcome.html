@@ -29,7 +29,7 @@
 
   <section class="step" data-step="import">
     <h1>Where are you coming from?</h1>
-    <p class="lead" id="import-lead">Looking for other browsers on this Mac…</p>
+    <p class="lead" id="import-lead">Looking for other browsers on {{this_computer}}…</p>
     <div class="picker">
       <div class="tiles" id="sources" hidden></div>
       <div class="menu" id="others" hidden></div>
@@ -75,7 +75,7 @@
           <div class="title">Default browser</div>
           <p class="note" id="default-note"></p>
         </div>
-        <button class="quiet" id="default-browser">Make Default</button>
+        <button class="quiet" id="default-browser" {{mac_only}}>Make Default</button>
       </div>
     </div>
     <div class="actions">
@@ -88,7 +88,7 @@
     <p class="lead">{{short_name}} can add uBlock Origin Lite, which stops ads, trackers and known harmful sites before they load.</p>
     <ul class="facts">
       <li>Pages are quicker and quieter without them</li>
-      <li>It works from lists kept on this Mac</li>
+      <li>It works from lists kept on {{this_computer}}</li>
       <li>Turn it off for a site, or remove it, any time</li>
     </ul>
     <div class="actions">
@@ -117,10 +117,10 @@
     <h1>You're all set</h1>
     <p class="lead">A few keys to start with.</p>
     <ul class="list tips">
-      <li class="item">Open a tab, search or go to a site <kbd>⌘T</kbd></li>
-      <li class="item">Show or hide the sidebar <kbd>⌘S</kbd></li>
+      <li class="item">Open a tab, search or go to a site <kbd>{{mod}}T</kbd></li>
+      <li class="item">Show or hide the sidebar <kbd>{{mod}}S</kbd></li>
       <li class="item">Switch spaces <kbd>swipe sideways on the sidebar</kbd></li>
-      <li class="item">Settings <kbd>⌘,</kbd></li>
+      <li class="item">Settings <kbd>{{mod}},</kbd></li>
     </ul>
     <div class="actions">
       <button class="primary" id="finish">Start Browsing</button>

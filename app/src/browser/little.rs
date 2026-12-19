@@ -35,7 +35,7 @@ use crate::{
 /// How tall the strip above the page is.
 const BAR_HEIGHT: f32 = 40.;
 /// Room left for the traffic lights.
-const TRAFFIC_LIGHTS_ROOM: f32 = 80.;
+const TRAFFIC_LIGHTS_ROOM: f32 = if cfg!(target_os = "macos") { 80. } else { 0. };
 /// The glass that shows beside and under the page, which is a card on it as
 /// a page is in a browser window.
 const INSET: f32 = 6.;
@@ -117,6 +117,8 @@ pub struct LittleWindow {
     placement: Option<Placement>,
     /// The save that is on its way.
     saving: Option<Task<()>>,
+    /// The page's right-click menu, where Orbit draws it (off the Mac).
+    page_menu: Option<Entity<super::page_menu::PageMenuView>>,
     _watching: [Subscription; 2],
 }
 
@@ -190,7 +192,7 @@ fn open(start: Start, cx: &mut App) {
                         Some(_) => super::page_ui::private_context_menu,
                         None => super::page_ui::context_menu,
                     }),
-                    corner_radius: PAGE_RADIUS,
+                    corner_radius: crate::window_chrome::corner(PAGE_RADIUS),
                     ..BrowserWindow::page_options(&url)
                 };
                 cx.new(|cx| Webview::new(window, cx, options))
@@ -202,7 +204,7 @@ fn open(start: Start, cx: &mut App) {
             }
         };
         webview.update(cx, |page, cx| {
-            page.set_corner_radius(px(PAGE_RADIUS));
+            page.set_corner_radius(px(crate::window_chrome::corner(PAGE_RADIUS)));
             cx.notify();
         });
         let raise = in_front && torn.is_some();
@@ -410,6 +412,7 @@ impl LittleWindow {
             kept,
             placement: Some(session::placement_of(window, cx)),
             saving: None,
+            page_menu: None,
         };
         this.save_session(cx);
         // Dev tool: ORBIT_DEV_TEAR_OFF=back puts a tab that was taken out of
@@ -590,6 +593,14 @@ impl LittleWindow {
                     browser.adopt_from(NO_TAB, profile, popup, &url, disposition, window, cx)
                 });
             }
+            WebviewEvent::ContextMenu(menu) => super::page_menu::show(
+                self,
+                |this: &mut Self| &mut this.page_menu,
+                webview.clone(),
+                menu.clone(),
+                window,
+                cx,
+            ),
             WebviewEvent::ContextCommand { command, target } => {
                 let (command, target) = (*command, target.clone());
                 let page = Some(webview.clone());
@@ -692,7 +703,7 @@ impl LittleWindow {
     }
 
     fn edit(&self, command: EditCommand, cx: &App) {
-        self.webview.read(cx).edit(command);
+        self.webview.read(cx).edit(command, cx);
     }
 }
 
@@ -842,6 +853,7 @@ impl Render for LittleWindow {
                         .child(self.webview.clone()),
                 )
             })
+            .children(self.page_menu.clone())
     }
 }
 

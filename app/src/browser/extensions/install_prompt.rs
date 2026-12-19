@@ -13,7 +13,7 @@ use std::{
 use gpui::{
     div, img, prelude::*, px, rgb, rgba, Animation, AnimationExt, App, Context, EventEmitter,
     FocusHandle, FontWeight, KeyDownEvent, MouseButton, Role, SharedString, Subscription, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions,
 };
 
 use super::{store_page::ButtonState, Offer};
@@ -521,7 +521,8 @@ impl BrowserWindow {
             titlebar: None,
             focus: takes_keyboard,
             show: true,
-            kind: WindowKind::PopUp,
+            kind: crate::window_chrome::overlay_kind(),
+            app_id: crate::window_chrome::overlay_app_id(),
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,

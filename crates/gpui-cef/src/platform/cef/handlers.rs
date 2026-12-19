@@ -10,11 +10,33 @@
 use std::rc::Rc;
 
 use cef::{rc::Rc as _, *};
+#[cfg(target_os = "macos")]
 use core_foundation::base::TCFType;
+#[cfg(target_os = "macos")]
 use core_video::pixel_buffer::CVPixelBuffer;
 use gpui::{px, size, Bounds, CursorStyle, RenderImage};
 
 use super::shared::{Frame as SharedFrame, Shared};
+
+/// CEF's own handle for a cursor, and for the system's event behind a key.
+/// What the bindings say differs by platform, and neither is used.
+#[cfg(target_os = "macos")]
+type CursorHandle = *mut u8;
+#[cfg(target_os = "linux")]
+type CursorHandle = u64;
+
+#[cfg(target_os = "macos")]
+macro_rules! os_event {
+    () => {
+        *mut u8
+    };
+}
+#[cfg(target_os = "linux")]
+macro_rules! os_event {
+    () => {
+        Option<&mut cef::sys::XEvent>
+    };
+}
 
 /// Settings carried by `cef::App`.
 #[derive(Clone)]
@@ -25,6 +47,8 @@ pub(crate) struct AppConfig {
     pub(crate) extensions_enabled: bool,
     pub(crate) extensions: Vec<std::path::PathBuf>,
     pub(crate) use_keychain: bool,
+    /// See [`crate::RuntimeOptions::no_secret_portal_key`].
+    pub(crate) no_secret_portal_key: bool,
     pub(crate) spellcheck_languages: Vec<String>,
     /// With [`crate::RuntimeOptions::ignore_command_line`], the addresses the
     /// process was started with, put back once CEF has cleared the rest so
@@ -104,6 +128,12 @@ wrap_app! {
             if browser_process {
                 super::devtools_pipe::disable_feature(command_line, "MacAppCodeSignClone");
 
+                // The portal's secret for "org.chromium.Chromium", which every
+                // unbranded Chromium is given.
+                if self.config.no_secret_portal_key {
+                    super::devtools_pipe::disable_feature(command_line, "DbusSecretPortal");
+                }
+
                 // A site that asks for a name and password over HTTP: without
                 // this switch Chromium answers with Chrome's own sign-in
                 // sheet, which hangs off a Chrome window our tabs do not
@@ -169,6 +199,31 @@ wrap_browser_process_handler! {
     }
 }
 
+/// A page never zoomed has Chromium's own zoom level, 0, which is too small
+/// for a view made of device pixels. Chromium decides a page's level as it
+/// commits, so this is asked again as the page loads.
+#[cfg(not(target_os = "macos"))]
+fn settle_zoom(browser: Option<&mut Browser>, shared: &Shared) {
+    use cef::ImplBrowserHost as _;
+    let base = super::zoom_base(shared.view_scale());
+    if base == 0. {
+        return;
+    }
+    if let Some(host) = browser.and_then(|browser| browser.host()) {
+        log::debug!("zoom level {} (base {base})", host.zoom_level());
+        if host.zoom_level() == 0. {
+            host.set_zoom_level(base);
+            // The page is zoomed for the scale it is on: a scale change the
+            // pump has not answered yet is already accounted for, and adding
+            // it again would leave the page a scale too big.
+            shared.zoom_settled();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn settle_zoom(_browser: Option<&mut Browser>, _shared: &Shared) {}
+
 /// The render handler proper. It only stashes frames in `Shared`; gpui does the
 /// actual drawing.
 #[derive(Clone)]
@@ -188,8 +243,9 @@ wrap_render_handler! {
             // CEF does not accept a zero-sized view.
             rect.x = 0;
             rect.y = 0;
-            rect.width = (f32::from(size.width).round() as i32).max(1);
-            rect.height = (f32::from(size.height).round() as i32).max(1);
+            let scale = self.state.shared.view_scale();
+            rect.width = ((f32::from(size.width).round() * scale) as i32).max(1);
+            rect.height = ((f32::from(size.height).round() * scale) as i32).max(1);
             log::trace!(target: "perf", "view_rect {}x{}", rect.width, rect.height);
         }
 
@@ -201,7 +257,27 @@ wrap_render_handler! {
             let Some(screen_info) = screen_info else {
                 return 0;
             };
-            screen_info.device_scale_factor = self.state.shared.scale_factor();
+            screen_info.device_scale_factor = self.state.shared.paint_scale();
+            #[cfg(not(target_os = "macos"))]
+            {
+                // Chromium off the Mac takes the scale from the screen's
+                // geometry too, and ignores it when that is left empty.
+                let size = self.state.shared.reported_size();
+                let rect = Rect {
+                    x: 0,
+                    y: 0,
+                    width: ((f32::from(size.width).round() * self.state.shared.view_scale()) as i32)
+                        .max(1),
+                    height: ((f32::from(size.height).round() * self.state.shared.view_scale())
+                        as i32)
+                        .max(1),
+                };
+                screen_info.depth = 24;
+                screen_info.depth_per_component = 8;
+                screen_info.rect = Rect { ..rect };
+                screen_info.available_rect = rect;
+            }
+            log::trace!(target: "perf", "screen_info @{}", screen_info.device_scale_factor);
             1
         }
 
@@ -238,9 +314,10 @@ wrap_render_handler! {
         /// Where the popup goes, in the webview's own coordinate space.
         fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
             let Some(rect) = rect else { return };
+            let scale = self.state.shared.view_scale();
             self.state.shared.set_popup_rect(Bounds {
-                origin: gpui::point(px(rect.x as f32), px(rect.y as f32)),
-                size: size(px(rect.width as f32), px(rect.height as f32)),
+                origin: gpui::point(px(rect.x as f32 / scale), px(rect.y as f32 / scale)),
+                size: size(px(rect.width as f32 / scale), px(rect.height as f32 / scale)),
             });
         }
 
@@ -253,51 +330,56 @@ wrap_render_handler! {
             _dirty_rects: Option<&[Rect]>,
             info: Option<&AcceleratedPaintInfo>,
         ) {
-            let Some(info) = info else { return };
-            if info.shared_texture_io_surface.is_null() {
-                return;
-            }
-
-            // The IOSurface CEF hands over is only guaranteed for the duration of
-            // the call, and CEF recycles it from a small pool, so it is copied
-            // into one of ours before returning (see `copy`). Holding CEF's own
-            // surface instead drains that pool, and CEF stops painting.
-            //
-            // core-video's CVPixelBuffer::from_io_surface takes the io-surface
-            // crate's type, so the deprecation warning is tolerated right here
-            // (there is no path through objc2-io-surface).
-            #[allow(deprecated)]
-            let surface = unsafe {
-                io_surface::IOSurface::wrap_under_get_rule(
-                    info.shared_texture_io_surface as io_surface::IOSurfaceRef,
-                )
-            };
-
-            log::debug!(
-                target: "perf",
-                "on_accelerated_paint {}x{}",
-                info.extra.coded_size.width,
-                info.extra.coded_size.height
-            );
-            let copied = CVPixelBuffer::from_io_surface(&surface, None)
-                .map_err(|status| format!("CVPixelBufferCreateWithIOSurface failed: {status}"))
-                .and_then(|source| self.state.shared.copy_accelerated_frame(&source));
-            match copied {
-                Ok(buffer) => {
-                    if type_ != PaintElementType::POPUP {
-                        self.state
-                            .shared
-                            .frame_arrived(buffer.get_width(), buffer.get_height());
-                    }
-                    let frame = SharedFrame::Accelerated(buffer);
-                    if type_ == PaintElementType::POPUP {
-                        self.state.shared.put_popup_frame(frame);
-                    } else {
-                        self.state.shared.put_frame(frame);
-                    }
+            #[cfg(target_os = "macos")]
+            {
+                let Some(info) = info else { return };
+                if info.shared_texture_io_surface.is_null() {
+                    return;
                 }
-                Err(error) => log::error!("dropping an accelerated frame: {error}"),
+
+                // The IOSurface CEF hands over is only guaranteed for the duration of
+                // the call, and CEF recycles it from a small pool, so it is copied
+                // into one of ours before returning (see `copy`). Holding CEF's own
+                // surface instead drains that pool, and CEF stops painting.
+                //
+                // core-video's CVPixelBuffer::from_io_surface takes the io-surface
+                // crate's type, so the deprecation warning is tolerated right here
+                // (there is no path through objc2-io-surface).
+                #[allow(deprecated)]
+                let surface = unsafe {
+                    io_surface::IOSurface::wrap_under_get_rule(
+                        info.shared_texture_io_surface as io_surface::IOSurfaceRef,
+                    )
+                };
+
+                log::debug!(
+                    target: "perf",
+                    "on_accelerated_paint {}x{}",
+                    info.extra.coded_size.width,
+                    info.extra.coded_size.height
+                );
+                let copied = CVPixelBuffer::from_io_surface(&surface, None)
+                    .map_err(|status| format!("CVPixelBufferCreateWithIOSurface failed: {status}"))
+                    .and_then(|source| self.state.shared.copy_accelerated_frame(&source));
+                match copied {
+                    Ok(buffer) => {
+                        if type_ != PaintElementType::POPUP {
+                            self.state
+                                .shared
+                                .frame_arrived(buffer.get_width(), buffer.get_height());
+                        }
+                        let frame = SharedFrame::Accelerated(buffer);
+                        if type_ == PaintElementType::POPUP {
+                            self.state.shared.put_popup_frame(frame);
+                        } else {
+                            self.state.shared.put_frame(frame);
+                        }
+                    }
+                    Err(error) => log::error!("dropping an accelerated frame: {error}"),
+                }
             }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (type_, info);
         }
 
         /// The CPU path, for when shared textures are unavailable. Copies BGRA
@@ -334,6 +416,10 @@ wrap_render_handler! {
                     .set_backdrop(u32::from_be_bytes([0, r, g, b]));
             }
 
+            if type_ != PaintElementType::POPUP {
+                dump_frame(&pixels, width as u32, height as u32);
+            }
+
             // gpui's textures expect BGRA, which is exactly what CEF produces.
             let Some(image) = image::ImageBuffer::from_raw(width as u32, height as u32, pixels)
             else {
@@ -348,6 +434,44 @@ wrap_render_handler! {
                 self.state.shared.put_frame(frame);
             }
         }
+    }
+}
+
+/// `GPUI_CEF_DUMP_FRAMES=<folder>`: writes the page's latest frame to
+/// `<folder>/page.png`, at most once a second, so a page can be looked at with
+/// no screen to show it on. Development switches only.
+fn dump_frame(bgra: &[u8], width: u32, height: u32) {
+    use std::{
+        cell::Cell,
+        time::{Duration, Instant},
+    };
+
+    thread_local! {
+        static LAST: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+    if !super::dev_switch("GPUI_CEF_DUMP_FRAMES") {
+        return;
+    }
+    let Some(folder) = std::env::var_os("GPUI_CEF_DUMP_FRAMES") else {
+        return;
+    };
+    if LAST
+        .get()
+        .is_some_and(|last| last.elapsed() < Duration::from_secs(1))
+    {
+        return;
+    }
+    LAST.set(Some(Instant::now()));
+    let rgba: Vec<u8> = bgra
+        .chunks_exact(4)
+        .flat_map(|pixel| [pixel[2], pixel[1], pixel[0], 255])
+        .collect();
+    let Some(image) = image::RgbaImage::from_raw(width, height, rgba) else {
+        return;
+    };
+    let path = std::path::Path::new(&folder).join("page.png");
+    if let Err(error) = image.save(&path) {
+        log::warn!("could not dump a frame to {}: {error}", path.display());
     }
 }
 
@@ -496,7 +620,7 @@ wrap_display_handler! {
 
         fn on_address_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut cef::Frame>,
             url: Option<&CefString>,
         ) {
@@ -505,6 +629,7 @@ wrap_display_handler! {
             if !frame.is_some_and(|frame| frame.is_main() != 0) {
                 return;
             }
+            settle_zoom(browser, &self.state.shared);
             if let Some(url) = url {
                 self.state.shared.set_url(url.to_string());
             }
@@ -523,6 +648,15 @@ wrap_display_handler! {
             let Some(message) = message.map(|message| message.to_string()) else {
                 return 0;
             };
+            // A copy's answer, from whichever frame and script asked for it:
+            // the number it carries is what vouches for it.
+            #[cfg(target_os = "linux")]
+            if crate::message_payload(&message)
+                .is_some_and(|payload| self.state.shared.page_clipboard().hear(payload))
+            {
+                self.state.shared.mark_dirty();
+                return 1;
+            }
             let source = source.map(|source| source.to_string()).unwrap_or_default();
             let required = self.state.shared.message_source();
             let page = self.state.shared.url();
@@ -552,7 +686,7 @@ wrap_display_handler! {
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
-            _cursor: *mut u8,
+            _cursor: CursorHandle,
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> ::std::os::raw::c_int {
@@ -618,13 +752,14 @@ wrap_load_handler! {
         /// tab has left behind: a main-frame load asks before it commits.
         fn on_load_start(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             frame: Option<&mut cef::Frame>,
             _transition_type: TransitionType,
         ) {
             let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else {
                 return;
             };
+            settle_zoom(browser, &self.state.shared);
             self.state.page.cancel_sign_ins();
             // A new page's first document is in. A web page says when it has
             // painted, and is waited for that long at most; any other has no
@@ -640,11 +775,12 @@ wrap_load_handler! {
 
         fn on_loading_state_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             is_loading: ::std::os::raw::c_int,
             can_go_back: ::std::os::raw::c_int,
             can_go_forward: ::std::os::raw::c_int,
         ) {
+            settle_zoom(browser, &self.state.shared);
             self.state.shared.set_load_state(
                 is_loading != 0,
                 can_go_back != 0,
@@ -701,7 +837,7 @@ wrap_keyboard_handler! {
             &self,
             browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: *mut u8,
+            _os_event: os_event!(),
             _is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
             let Some(event) = event else { return 0 };
@@ -874,7 +1010,12 @@ wrap_life_span_handler! {
                 return 1;
             };
             let popup = super::PopupSeed::prepare(&self.shared, popup_id, url, disposition, size);
-            window_info.parent_view = parent.cast();
+            #[cfg(target_os = "macos")]
+            {
+                window_info.parent_view = parent.cast();
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = parent;
             window_info.runtime_style = cef::RuntimeStyle::ALLOY;
             window_info.bounds = cef::Rect {
                 x: 0,

@@ -240,6 +240,14 @@ pub fn open_urls(urls: Vec<String>, cx: &mut App) {
 
 /// Opens what a second launch was given on its command line.
 pub fn open_arguments(arguments: &[String], cx: &mut App) {
+    // A launcher click with nothing to open gets a window, as a browser's
+    // does: off the Mac, nothing can raise a window of another desktop
+    // workspace, and the launcher waits for a new one.
+    if cfg!(not(target_os = "macos")) && !arguments.iter().any(|a| incoming_url(a).is_some()) {
+        crate::open_window(WindowStart::home(), cx);
+        cx.activate(true);
+        return;
+    }
     open_urls(arguments.to_vec(), cx);
 }
 

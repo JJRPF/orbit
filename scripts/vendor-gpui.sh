@@ -17,6 +17,13 @@
 # borderless panel, where gpui gives it a hidden title bar. macOS keeps a
 # titled window out from under the menu bar, so the panels laid over the
 # browser window (the command bar) came out too low over a fullscreen one.
+#
+# patches/gpui-touchpad-scroll-phases.patch gives a touchpad's scroll on
+# Wayland its phases: TouchPhase::Started when the fingers go down (a hold
+# gesture, or the first scroll after they lifted) and TouchPhase::Ended when
+# they lift (wl_pointer.axis_stop). gpui sent every one as Moved, so nothing
+# could tell a scroll had ended: the page's fling and the sidebar's swipe
+# between spaces need to.
 set -euo pipefail
 
 ZED_REV=ef075910c99ce2c8fd07da4174e7c3bb71513f35
@@ -34,4 +41,5 @@ git -C "$DEST" checkout --quiet "$ZED_REV"
 git -C "$DEST" apply "$ROOT/patches/gpui-bgra-surfaces.patch"
 git -C "$DEST" apply "$ROOT/patches/gpui-ztracing-stub.patch"
 git -C "$DEST" apply "$ROOT/patches/gpui-bare-popups.patch"
+git -C "$DEST" apply "$ROOT/patches/gpui-touchpad-scroll-phases.patch"
 echo "vendor/zed ready at $ZED_REV with the gpui patches applied"

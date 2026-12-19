@@ -30,7 +30,7 @@ use gpui::{
     div, img, point, prelude::*, px, rgb, rgba, size, AnyElement, App, Bounds, Context, ElementId,
     Entity, FocusHandle, FontWeight, ImageSource, KeyDownEvent, MouseButton, ObjectFit,
     RenderImage, SharedString, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
-    WindowKind, WindowOptions,
+    WindowOptions,
 };
 use gpui_cef::{MediaPermissions, Webview};
 use serde_json::{json, Value};
@@ -500,7 +500,8 @@ impl BrowserWindow {
             titlebar: None,
             focus: true,
             show: true,
-            kind: WindowKind::PopUp,
+            kind: crate::window_chrome::overlay_kind(),
+            app_id: crate::window_chrome::overlay_app_id(),
             is_movable: true,
             is_resizable: false,
             is_minimizable: false,

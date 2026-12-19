@@ -27,10 +27,10 @@ use std::{
 };
 
 use gpui::{
-    div, img, point, prelude::*, px, rgba, size, AnyElement, App, Bounds, Context, Entity,
-    Focusable, FontWeight, Global, Keystroke, MouseButton, Pixels, Point, Role, SharedString,
-    Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions,
+    div, img, point, prelude::*, px, rgba, size, AnyElement, App, Bounds, BoxShadow, Context,
+    Entity, Focusable, FontWeight, Global, Keystroke, MouseButton, Pixels, Point, Role,
+    SharedString, Subscription, Task, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowOptions,
 };
 use gpui_cef::{Webview, WebviewEvent, WebviewOptions};
 use serde_json::{json, Value};
@@ -149,8 +149,28 @@ enum Offer {
 
 struct OpenPopup {
     extension: String,
-    window: WindowHandle<PopupWindow>,
+    host: PopupHost,
     page: Entity<Webview>,
+}
+
+/// Where an extension's popup is drawn.
+enum PopupHost {
+    /// A borderless window of its own, laid under the button (the Mac).
+    Window(WindowHandle<PopupWindow>),
+    /// Inside the browser window it was opened from, as a popover: see
+    /// [`crate::window_chrome::popups_in_window`].
+    InWindow(InWindowPopup),
+}
+
+struct InWindowPopup {
+    browser: WindowHandle<BrowserWindow>,
+    /// Its top left, in the browser window.
+    anchor: Point<Pixels>,
+    /// The page's own size, once it has said.
+    size: Option<gpui::Size<Pixels>>,
+    /// Hidden until it knows its size, as [`PopupWindow`] is.
+    shown: bool,
+    _subscriptions: Vec<Subscription>,
 }
 
 /// Tabs and windows as extensions see them.
@@ -1886,6 +1906,10 @@ impl Hub {
             return;
         };
         let url = format!("chrome-extension://{extension}/{page}");
+        if crate::window_chrome::popups_in_window() {
+            self.open_popup_in_window(extension, url, anchor, cx);
+            return;
+        }
         let hub = cx.entity();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -1897,7 +1921,8 @@ impl Hub {
             // Mac: nothing may take the keyboard from them.
             focus: crate::dev::var("ORBIT_DEV_BACKGROUND").is_err(),
             show: true,
-            kind: WindowKind::PopUp,
+            kind: crate::window_chrome::overlay_kind(),
+            app_id: crate::window_chrome::overlay_app_id(),
             is_movable: false,
             is_resizable: false,
             is_minimizable: false,
@@ -1927,7 +1952,7 @@ impl Hub {
             (Ok(window), Some(page)) => {
                 self.popup = Some(OpenPopup {
                     extension: extension.to_string(),
-                    window,
+                    host: PopupHost::Window(window),
                     page,
                 })
             }
@@ -1936,17 +1961,137 @@ impl Hub {
         }
     }
 
+    /// Opens an extension's popup as a popover in the browser window in
+    /// front, its top left at `anchor` (on the screen, as for a window).
+    fn open_popup_in_window(
+        &mut self,
+        extension: &str,
+        url: String,
+        anchor: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((_, browser)) = self.focused_window(cx) else {
+            log::warn!("no window to open {extension}'s popup in");
+            return;
+        };
+        let options = WebviewOptions {
+            corner_radius: crate::window_chrome::corner(POPUP_RADIUS),
+            ..self.page_options(url)
+        };
+        let focus = crate::dev::var("ORBIT_DEV_BACKGROUND").is_err();
+        let made = browser.update(cx, |_, window, cx| {
+            let page = cx.new(|cx| Webview::new(window, cx, options));
+            if focus {
+                window.focus(&page.focus_handle(cx), cx);
+            }
+            (page, anchor - window.bounds().origin)
+        });
+        let (page, anchor) = match made {
+            Ok(made) => made,
+            Err(error) => {
+                log::error!("could not open an extension's popup: {error}");
+                return;
+            }
+        };
+        // A popup can follow a link anywhere, and whatever it reaches can
+        // write to the console. Sizes only count while it is the extension's
+        // own.
+        let own = format!("chrome-extension://{extension}/");
+        let subscriptions = vec![
+            cx.observe(&page, {
+                let own = own.clone();
+                move |_, page, cx| {
+                    let page = page.read(cx);
+                    if !page.is_loading() && page.url().starts_with(&own) {
+                        page.eval(POPUP_SIZE_SCRIPT);
+                    }
+                }
+            }),
+            cx.subscribe(&page, {
+                let extension = extension.to_string();
+                move |hub, page, event: &WebviewEvent, cx| match event {
+                    WebviewEvent::Message(message) if page.read(cx).url().starts_with(&own) => {
+                        if let Some(size) = reported_popup_size(message) {
+                            hub.show_popup_in_window(page.entity_id(), Some(size), cx);
+                        }
+                    }
+                    WebviewEvent::CloseRequested => hub.close_popup(cx),
+                    other => hub.on_extension_page_event(&extension, other, cx),
+                }
+            }),
+        ];
+        // A page that never says its size shows anyway.
+        let id = page.entity_id();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(POPUP_SHOW_ANYWAY).await;
+            this.update(cx, |hub, cx| hub.show_popup_in_window(id, None, cx))
+                .ok();
+        })
+        .detach();
+        self.popup = Some(OpenPopup {
+            extension: extension.to_string(),
+            host: PopupHost::InWindow(InWindowPopup {
+                browser,
+                anchor,
+                size: None,
+                shown: false,
+                _subscriptions: subscriptions,
+            }),
+            page,
+        });
+    }
+
+    /// Shows the popover whose page is `page`, if it is still open, at `size`
+    /// if the page has said it.
+    fn show_popup_in_window(
+        &mut self,
+        page: gpui::EntityId,
+        size: Option<gpui::Size<Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(popup) = self
+            .popup
+            .as_mut()
+            .filter(|popup| popup.page.entity_id() == page)
+        else {
+            return;
+        };
+        let PopupHost::InWindow(host) = &mut popup.host else {
+            return;
+        };
+        host.size = size.or(host.size);
+        host.shown = true;
+        let browser = host.browser;
+        cx.defer(move |cx| {
+            browser.update(cx, |_, _, cx| cx.notify()).ok();
+        });
+    }
+
     fn close_popup(&mut self, cx: &mut Context<Self>) {
         let Some(popup) = self.popup.take() else {
             return;
         };
-        self.popup_closed = Some((popup.extension, Instant::now()));
+        self.popup_closed = Some((popup.extension.clone(), Instant::now()));
         // Not from inside a callback of that very window.
-        cx.defer(move |cx| {
-            popup
-                .window
-                .update(cx, |_, window, _| window.remove_window())
-                .ok();
+        cx.defer(move |cx| match &popup.host {
+            PopupHost::Window(window) => {
+                window
+                    .update(cx, |_, window, _| window.remove_window())
+                    .ok();
+            }
+            PopupHost::InWindow(host) => {
+                let page = popup.page.clone();
+                host.browser
+                    .update(cx, |this, window, cx| {
+                        // The keyboard goes back to the page, as it would
+                        // from a window of its own.
+                        if page.focus_handle(cx).contains_focused(window, cx) {
+                            this.focus_page(window, cx);
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+            }
         });
     }
 
@@ -2456,14 +2601,8 @@ impl PopupWindow {
                     WebviewEvent::Message(message)
                         if page.read(cx).url().starts_with(&own_size) =>
                     {
-                        let reported = message
-                            .strip_prefix(POPUP_SIZE_PREFIX)
-                            .and_then(|size| serde_json::from_str::<[f32; 2]>(size).ok());
-                        if let Some([width, height]) = reported {
-                            window.resize(size(
-                                px(width.clamp(POPUP_MIN, POPUP_MAX_WIDTH)),
-                                px(height.clamp(POPUP_MIN, POPUP_MAX_HEIGHT)),
-                            ));
+                        if let Some(size) = reported_popup_size(message) {
+                            window.resize(size);
                             this.show(window);
                         }
                     }
@@ -2495,6 +2634,22 @@ impl Render for PopupWindow {
 }
 
 const POPUP_RADIUS: f32 = 10.;
+/// The size a popover shows at before its page has said its own.
+const POPUP_FIRST_SIZE: gpui::Size<Pixels> = gpui::Size {
+    width: px(320.),
+    height: px(120.),
+};
+
+/// The size in a popup page's report of it, held to Chrome's limits.
+fn reported_popup_size(message: &str) -> Option<gpui::Size<Pixels>> {
+    let [width, height] = message
+        .strip_prefix(POPUP_SIZE_PREFIX)
+        .and_then(|size| serde_json::from_str::<[f32; 2]>(size).ok())?;
+    Some(size(
+        px(width.clamp(POPUP_MIN, POPUP_MAX_WIDTH)),
+        px(height.clamp(POPUP_MIN, POPUP_MAX_HEIGHT)),
+    ))
+}
 /// No more extensions than this are pinned beside the address: each takes
 /// room from the address itself, and the rest are a hover away.
 const MAX_PINNED: usize = 3;
@@ -3090,6 +3245,65 @@ impl BrowserWindow {
                     .snap_to_window_with_margin(px(8.))
                     .child(menu),
             )
+            .into_any_element(),
+        )
+    }
+
+    /// An extension's popup drawn in this window, as a popover under its
+    /// button: see [`crate::window_chrome::popups_in_window`]. A click
+    /// anywhere else, or Escape, closes it.
+    pub(super) fn render_extension_popup(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let here = window.window_handle().window_id();
+        let (hub, page, anchor, size) = all_hubs(cx).into_iter().find_map(|hub| {
+            let popup = hub.read(cx).popup.as_ref()?;
+            let PopupHost::InWindow(host) = &popup.host else {
+                return None;
+            };
+            let found = (host.browser.window_id() == here && host.shown).then(|| {
+                let size = host.size.unwrap_or(POPUP_FIRST_SIZE);
+                (popup.page.clone(), host.anchor, size)
+            });
+            found.map(|(page, anchor, size)| (hub, page, anchor, size))
+        })?;
+        let radius = crate::window_chrome::corner(POPUP_RADIUS);
+        let popover = div()
+            .id("extension-popup")
+            .occlude()
+            .w(size.width)
+            .h(size.height)
+            .rounded(px(radius))
+            .bg(rgba(colors().menu))
+            .shadow(vec![BoxShadow::new(
+                px(0.),
+                px(12.),
+                rgba(colors().floating_shadow).into(),
+            )
+            .blur_radius(px(32.))])
+            .on_mouse_down_out({
+                let hub = hub.clone();
+                move |_, _, cx| hub.update(cx, |hub, cx| hub.close_popup(cx))
+            })
+            // Before the page hears it, as Chrome's popups close on Escape
+            // whatever the page does with it.
+            .capture_key_down(move |event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                    cx.stop_propagation();
+                    hub.update(cx, |hub, cx| hub.close_popup(cx));
+                }
+            })
+            .child(page);
+        Some(
+            gpui::deferred(
+                gpui::anchored()
+                    .position(anchor)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(popover),
+            )
+            .with_priority(1)
             .into_any_element(),
         )
     }

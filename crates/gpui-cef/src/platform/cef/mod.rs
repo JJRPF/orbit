@@ -12,20 +12,33 @@
 //! 4. CEF's message loop is driven by a `CFRunLoopTimer` installed on the main
 //!    run loop; see [`pump`] for why it cannot live on gpui's executor.
 
+#[cfg(target_os = "linux")]
+mod clipboard;
+#[cfg(target_os = "macos")]
 mod copy;
 pub mod devtools_pipe;
 mod handlers;
+#[cfg(target_os = "linux")]
+mod fling;
 mod ime;
 mod input;
 mod media;
+#[cfg(target_os = "macos")]
 mod native;
+#[cfg(target_os = "macos")]
 mod nsapp;
 mod page;
 pub mod passwords;
 mod pump;
 mod shared;
+#[cfg(not(target_os = "macos"))]
+mod stubs;
+#[cfg(target_os = "macos")]
 mod swipe;
+#[cfg(target_os = "macos")]
 mod webkit;
+#[cfg(not(target_os = "macos"))]
+use stubs::{copy, native, nsapp, swipe, webkit};
 
 use std::{
     cell::{Cell, RefCell},
@@ -54,22 +67,37 @@ pub(crate) fn input_trace(message: impl std::fmt::Display) {
     }
 }
 
+#[cfg(target_os = "macos")]
+use cef::library_loader::LibraryLoader;
 use cef::{
-    browser_host_create_browser_sync, execute_process, initialize, library_loader::LibraryLoader,
-    rc::Rc as _, request_context_create_context, wrap_request_context_handler, Browser,
-    BrowserHost, BrowserSettings, CefString, ImplBrowser, ImplBrowserHost, ImplFrame,
-    ImplRequestContext, ImplRequestContextHandler, RequestContext, RequestContextHandler,
-    RequestContextSettings, Settings, WindowInfo, WrapRequestContextHandler, ZoomCommand,
+    browser_host_create_browser_sync, execute_process, initialize, rc::Rc as _,
+    request_context_create_context, wrap_request_context_handler, Browser, BrowserHost,
+    BrowserSettings, CefString, ImplBrowser, ImplBrowserHost, ImplFrame, ImplRequestContext,
+    ImplRequestContextHandler, RequestContext, RequestContextHandler, RequestContextSettings,
+    Settings, WindowInfo, WrapRequestContextHandler, ZoomCommand,
 };
 use gpui::{
-    div, point, prelude::FluentBuilder as _, px, relative, surface, AnyElement, App, Bounds,
-    Context, Element, ElementId, Focusable, GlobalElementId, Hitbox, HitboxBehavior, ImageSource,
+    div, point, prelude::FluentBuilder as _, px, relative, AnyElement, App, Bounds, Context,
+    Element, ElementId, Focusable, GlobalElementId, Hitbox, HitboxBehavior, ImageSource,
     InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels,
     Render, ScrollDelta, ScrollWheelEvent, Style, Styled, StyledImage, Window,
 };
 
-use self::shared::{Frame, Shared};
+use self::shared::{Frame, PixelBuffer, Shared};
+#[cfg(target_os = "macos")]
+use gpui::surface;
+
+/// Draws a frame CEF shared as a texture. Only macOS asks for those.
+#[cfg(target_os = "macos")]
+fn accelerated_element(buffer: &PixelBuffer) -> gpui::Surface {
+    surface(buffer.clone())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn accelerated_element(buffer: &PixelBuffer) -> gpui::Img {
+    match *buffer {}
+}
 use crate::{Error, RuntimeOptions, WebviewOptions};
 
 /// Pixels to scroll per wheel line, used to convert gpui's `ScrollDelta::Lines`.
@@ -99,6 +127,8 @@ pub struct Runtime(Rc<RuntimeInner>);
 
 struct RuntimeInner {
     // Handle to the dlopen'd framework. Dropping it takes CEF down with it.
+    // (Linux links libcef.so in, so there is nothing to hold.)
+    #[cfg(target_os = "macos")]
     _loader: LibraryLoader,
     app: RefCell<cef::App>,
     options: RuntimeOptions,
@@ -141,6 +171,8 @@ impl Runtime {
             command_line_args_disabled: self.0.options.ignore_command_line.into(),
             ..Default::default()
         };
+        #[cfg(target_os = "linux")]
+        linux_settings(&mut settings);
         if let Some(log_file) = &self.0.options.log_file {
             settings.log_file = log_file.to_string_lossy().as_ref().into();
             settings.log_severity = cef::LogSeverity::VERBOSE;
@@ -264,7 +296,7 @@ impl Runtime {
     pub fn reserve_shortcuts(&self, shortcuts: &[String]) {
         let parsed = shortcuts
             .iter()
-            .filter_map(|shortcut| gpui::Keystroke::parse(shortcut).ok())
+            .filter_map(|shortcut| crate::parse_keystroke(shortcut).ok())
             .collect();
         shared::set_every_page_shortcuts(parsed);
     }
@@ -279,7 +311,7 @@ impl Runtime {
     pub fn reserve_until_typing(&self, shortcuts: &[String]) {
         let parsed = shortcuts
             .iter()
-            .filter_map(|shortcut| gpui::Keystroke::parse(shortcut).ok())
+            .filter_map(|shortcut| crate::parse_keystroke(shortcut).ok())
             .collect();
         shared::set_until_typing_shortcuts(parsed);
     }
@@ -319,7 +351,9 @@ pub fn init(options: RuntimeOptions) -> crate::Result<Runtime> {
     // missing framework, it stops the process — and an app run with
     // `cargo run`, outside its bundle, should get an error it can carry on
     // without rather than a crash at launch.
+    #[cfg(target_os = "macos")]
     let exe = std::env::current_exe().map_err(|e| Error::LibraryLoad(e.to_string()))?;
+    #[cfg(target_os = "macos")]
     if framework_binary(&exe).is_none() {
         return Err(Error::LibraryLoad(exe.display().to_string()));
     }
@@ -336,7 +370,9 @@ pub fn init(options: RuntimeOptions) -> crate::Result<Runtime> {
         devtools_pipe::open().map_err(Error::Backend)?;
     }
 
+    #[cfg(target_os = "macos")]
     let loader = LibraryLoader::new(&exe, false);
+    #[cfg(target_os = "macos")]
     if !loader.load() {
         return Err(Error::LibraryLoad(exe.display().to_string()));
     }
@@ -352,6 +388,7 @@ pub fn init(options: RuntimeOptions) -> crate::Result<Runtime> {
         extensions_enabled: options.extensions_enabled,
         extensions: options.extensions.clone(),
         use_keychain: options.use_keychain,
+        no_secret_portal_key: options.no_secret_portal_key,
         spellcheck_languages: options.spellcheck_languages.clone(),
         plain_arguments: options.ignore_command_line.then(|| {
             let argv: Vec<String> = std::env::args_os()
@@ -376,11 +413,32 @@ pub fn init(options: RuntimeOptions) -> crate::Result<Runtime> {
     DOWNLOAD_DIR.with(|dir| *dir.borrow_mut() = options.download_dir.clone());
 
     Ok(Runtime(Rc::new(RuntimeInner {
+        #[cfg(target_os = "macos")]
         _loader: loader,
         app: RefCell::new(app),
         options,
         started: Cell::new(false),
     })))
+}
+
+/// What CEF on Linux needs told. Its files (`libcef.so`, `icudtl.dat`, the
+/// `.pak`s and `locales/`) sit beside the executable, its child processes are
+/// the helper beside it, and the sandbox is off: Chromium's wants a setuid
+/// `chrome-sandbox` that an unpackaged build has no way to own.
+#[cfg(target_os = "linux")]
+fn linux_settings(settings: &mut Settings) {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.to_path_buf()))
+    {
+        let helper = dir.join("orbit-browser_helper");
+        if helper.exists() {
+            settings.browser_subprocess_path = helper.to_string_lossy().as_ref().into();
+        }
+        settings.resources_dir_path = dir.to_string_lossy().as_ref().into();
+        settings.locales_dir_path = dir.join("locales").to_string_lossy().as_ref().into();
+    }
+    settings.no_sandbox = 1;
 }
 
 /// The browser process's command line as Chromium is given it: all of it,
@@ -705,6 +763,11 @@ pub struct Webview {
     page: Rc<page::PageState>,
     _pump: pump::Registration,
     _focus_subscriptions: [gpui::Subscription; 2],
+    /// A touchpad scroll's momentum, which Linux leaves to the app.
+    #[cfg(target_os = "linux")]
+    fling: fling::Fling,
+    #[cfg(target_os = "linux")]
+    fling_task: Option<gpui::Task<()>>,
 }
 
 impl Webview {
@@ -725,7 +788,16 @@ impl Webview {
         let parent_view = if options.windowed {
             let parent = native::parent_view(window);
             if parent.is_none() {
-                log::error!("no native view to embed in; falling back to off-screen rendering");
+                // Always so off the Mac: pages are drawn off-screen there.
+                let level = if cfg!(target_os = "macos") {
+                    log::Level::Error
+                } else {
+                    log::Level::Debug
+                };
+                log::log!(
+                    level,
+                    "no native view to embed in; falling back to off-screen rendering"
+                );
             }
             parent
         } else {
@@ -737,8 +809,12 @@ impl Webview {
             }
             log::error!("no WebKit page could be made; the page is Chromium's instead");
         }
-        let accelerated = options.accelerated && parent_view.is_none();
+        // Shared textures are macOS's (IOSurface); Linux gets pixels.
+        let accelerated = cfg!(target_os = "macos") && options.accelerated && parent_view.is_none();
         let window_info = match parent_view {
+            #[cfg(not(target_os = "macos"))]
+            Some(_) => unreachable!("only macOS has native views to embed in"),
+            #[cfg(target_os = "macos")]
             Some(parent_view) => {
                 let size = window.viewport_size();
                 WindowInfo {
@@ -769,7 +845,7 @@ impl Webview {
             options
                 .reserved_shortcuts
                 .iter()
-                .filter_map(|shortcut| match gpui::Keystroke::parse(shortcut) {
+                .filter_map(|shortcut| match crate::parse_keystroke(shortcut) {
                     Ok(keystroke) => Some(keystroke),
                     Err(error) => {
                         log::warn!("ignoring reserved shortcut {shortcut:?}: {error}");
@@ -882,7 +958,7 @@ impl Webview {
             options
                 .reserved_shortcuts
                 .iter()
-                .filter_map(|shortcut| gpui::Keystroke::parse(shortcut).ok())
+                .filter_map(|shortcut| crate::parse_keystroke(shortcut).ok())
                 .collect(),
         );
         shared.set_load_state(true, false, false);
@@ -1005,6 +1081,10 @@ impl Webview {
             media,
             page,
             _focus_subscriptions: focus_subscriptions,
+            #[cfg(target_os = "linux")]
+            fling: fling::Fling::default(),
+            #[cfg(target_os = "linux")]
+            fling_task: None,
         }
     }
 
@@ -1022,6 +1102,11 @@ impl Webview {
             }),
             cx.on_focus_out(focus_handle, window, |this, _, _, _| {
                 input_trace("focus out");
+                // To the menu the application draws for the page: CEF drops
+                // a menu whose page loses focus, and the choice with it.
+                if this.page.has_open_menu() {
+                    return;
+                }
                 this.set_browser_focus(false)
             }),
         ]
@@ -1184,14 +1269,14 @@ impl Webview {
         }
     }
 
-    /// Steps the page zoom the way Chrome's Cmd-+, Cmd-- and Cmd-0 do.
     /// The page's zoom as a factor of its normal size: 1 is 100%.
     pub fn zoom_factor(&self) -> f64 {
         if let Some(page) = self.shared.webkit() {
             return page.magnification();
         }
+        let base = zoom_base(self.shared.view_scale());
         self.host()
-            .map_or(1., |host| ZOOM_STEP.powf(host.zoom_level()))
+            .map_or(1., |host| ZOOM_STEP.powf(host.zoom_level() - base))
     }
 
     /// Zooms the page to `factor` of its normal size: below 1 lays it out in
@@ -1201,7 +1286,8 @@ impl Webview {
             return page.set_magnification(factor.clamp(0.25, 5.));
         }
         if let Some(host) = self.host() {
-            host.set_zoom_level(factor.max(0.25).ln() / ZOOM_STEP.ln());
+            let base = zoom_base(self.shared.view_scale());
+            host.set_zoom_level(factor.max(0.25).ln() / ZOOM_STEP.ln() + base);
         }
     }
 
@@ -1215,6 +1301,26 @@ impl Webview {
             });
         }
         let Some(host) = self.host() else { return };
+        if !cfg!(target_os = "macos") {
+            // Chrome's steps, from the zoom the person sees: 100% is the
+            // zoom that makes the page the window's size in pixels.
+            const STEPS: [f64; 16] = [
+                0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 3., 4., 5.,
+            ];
+            let now = self.zoom_factor();
+            return self.set_zoom_factor(match zoom {
+                crate::Zoom::In => STEPS
+                    .into_iter()
+                    .find(|step| *step > now + 0.01)
+                    .unwrap_or(5.),
+                crate::Zoom::Out => STEPS
+                    .into_iter()
+                    .rev()
+                    .find(|step| *step < now - 0.01)
+                    .unwrap_or(0.25),
+                crate::Zoom::Reset => 1.,
+            });
+        }
         host.zoom(match zoom {
             crate::Zoom::In => ZoomCommand::IN,
             crate::Zoom::Out => ZoomCommand::OUT,
@@ -1303,6 +1409,24 @@ impl Webview {
     /// notifies its observers when this changes.
     pub fn page_requests(&self) -> Vec<crate::PageRequest> {
         self.page.requests()
+    }
+
+    /// Answers the right-click menu `id` (see
+    /// [`crate::WebviewEvent::ContextMenu`]) with the command chosen, or with
+    /// none to close it. One already answered is ignored. Cut, copy and
+    /// paste go through [`Self::edit`], so they reach the desktop's
+    /// clipboard, which `cx` is for.
+    pub fn answer_context_menu(&self, id: u64, command: Option<i32>, cx: &gpui::App) {
+        let edit = command.and_then(page::clipboard_command);
+        if !self
+            .page
+            .answer_menu(Some(id), if edit.is_some() { None } else { command })
+        {
+            return;
+        }
+        if let Some(edit) = edit {
+            self.edit(edit, cx);
+        }
     }
 
     /// Answers request `id` (see [`Self::page_requests`]).
@@ -1410,11 +1534,37 @@ impl Webview {
         }
     }
 
-    /// Runs an editing command (copy, paste, ...) on the focused frame.
-    pub fn edit(&self, command: crate::EditCommand) {
+    /// Runs an editing command (copy, paste, ...) on the focused frame. On
+    /// Linux copy, cut and paste go through gpui's clipboard, the desktop's,
+    /// which `cx` is for (see `clipboard`).
+    pub fn edit(&self, command: crate::EditCommand, cx: &gpui::App) {
         let Some(frame) = self.browser.as_ref().and_then(|b| b.focused_frame()) else {
             return;
         };
+        #[cfg(target_os = "linux")]
+        match command {
+            crate::EditCommand::Copy | crate::EditCommand::Cut => {
+                let cut = command == crate::EditCommand::Cut;
+                let nonce = self.shared.page_clipboard().ask();
+                let script = clipboard::copy_script(nonce, cut);
+                frame.execute_java_script(Some(&script.as_str().into()), None, 0);
+                if !cut {
+                    frame.copy();
+                }
+                return;
+            }
+            crate::EditCommand::Paste => {
+                // Nothing there to paste: the page's own clipboard, as before.
+                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                    let script = clipboard::paste_script(&text);
+                    frame.execute_java_script(Some(&script.as_str().into()), None, 0);
+                    return;
+                }
+            }
+            _ => {}
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = cx;
         match command {
             crate::EditCommand::Undo => frame.undo(),
             crate::EditCommand::Redo => frame.redo(),
@@ -1521,18 +1671,30 @@ impl Webview {
         let Some(host) = self.host() else { return };
         let flags =
             input::with_pressed_button(input::modifiers(&event.modifiers), event.pressed_button);
-        let cef_event = input::mouse_event(event.position, self.shared.bounds(), flags);
+        let cef_event = input::mouse_event(
+            event.position,
+            self.shared.bounds(),
+            self.shared.view_scale(),
+            flags,
+        );
         host.send_mouse_move_event(Some(&cef_event), 0);
     }
 
-    fn send_mouse_down(&self, event: &MouseDownEvent) {
+    fn send_mouse_down(&mut self, event: &MouseDownEvent) {
+        #[cfg(target_os = "linux")]
+        self.stop_fling();
         let Some(host) = self.host() else { return };
         let Some(button) = input::mouse_button(event.button) else {
             return;
         };
         let flags =
             input::with_pressed_button(input::modifiers(&event.modifiers), Some(event.button));
-        let cef_event = input::mouse_event(event.position, self.shared.bounds(), flags);
+        let cef_event = input::mouse_event(
+            event.position,
+            self.shared.bounds(),
+            self.shared.view_scale(),
+            flags,
+        );
         host.send_mouse_click_event(Some(&cef_event), button, 0, event.click_count as i32);
     }
 
@@ -1542,7 +1704,12 @@ impl Webview {
             return;
         };
         let flags = input::modifiers(&event.modifiers);
-        let cef_event = input::mouse_event(event.position, self.shared.bounds(), flags);
+        let cef_event = input::mouse_event(
+            event.position,
+            self.shared.bounds(),
+            self.shared.view_scale(),
+            flags,
+        );
         host.send_mouse_click_event(Some(&cef_event), button, 1, event.click_count as i32);
     }
 
@@ -1555,15 +1722,104 @@ impl Webview {
         }
         let Some(host) = self.host() else { return };
         let flags = input::modifiers(&event.modifiers);
-        let cef_event = input::mouse_event(event.position, self.shared.bounds(), flags);
+        let cef_event = input::mouse_event(
+            event.position,
+            self.shared.bounds(),
+            self.shared.view_scale(),
+            flags,
+        );
         let (dx, dy) = match event.delta {
             ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
             ScrollDelta::Lines(delta) => (delta.x * LINE_HEIGHT, delta.y * LINE_HEIGHT),
         };
-        host.send_mouse_wheel_event(Some(&cef_event), dx.round() as i32, dy.round() as i32);
+        let (dx, dy) = (dx.round() as i32, dy.round() as i32);
+        // The fingers going down and lifting come as scrolls that go nowhere.
+        #[cfg(target_os = "linux")]
+        if dx == 0 && dy == 0 {
+            return;
+        }
+        host.send_mouse_wheel_event(Some(&cef_event), dx, dy);
+    }
+
+    /// Follows a touchpad's fingers, and carries the page on once they lift.
+    #[cfg(target_os = "linux")]
+    fn follow_touchpad(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        use gpui::TouchPhase;
+        let now = std::time::Instant::now();
+        let delta = match event.delta {
+            ScrollDelta::Pixels(delta) => delta,
+            ScrollDelta::Lines(_) => {
+                self.stop_fling();
+                return;
+            }
+        };
+        let (dx, dy) = (f32::from(delta.x) as f64, f32::from(delta.y) as f64);
+        match event.touch_phase {
+            TouchPhase::Started => {
+                self.stop_fling();
+                self.fling.touch();
+                self.fling.track(now, dx, dy);
+            }
+            TouchPhase::Moved => self.fling.track(now, dx, dy),
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                if self.fling.release(now) {
+                    self.start_fling(event.position, event.modifiers, cx);
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn start_fling(
+        &mut self,
+        position: gpui::Point<Pixels>,
+        modifiers: gpui::Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        self.fling_task = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(fling::TICK).await;
+            let going = this
+                .update(cx, |this, _| this.fling_step(position, modifiers))
+                .unwrap_or(false);
+            if !going {
+                break;
+            }
+        }));
+    }
+
+    /// Moves the page on by the fling's next step. Whether it goes on.
+    #[cfg(target_os = "linux")]
+    fn fling_step(&mut self, position: gpui::Point<Pixels>, modifiers: gpui::Modifiers) -> bool {
+        let Some((dx, dy)) = self.fling.step(std::time::Instant::now()) else {
+            self.fling_task = None;
+            return false;
+        };
+        if dx == 0 && dy == 0 {
+            return true;
+        }
+        let Some(host) = self.host() else {
+            self.stop_fling();
+            return false;
+        };
+        let cef_event = input::mouse_event(
+            position,
+            self.shared.bounds(),
+            self.shared.view_scale(),
+            input::modifiers(&modifiers),
+        );
+        host.send_mouse_wheel_event(Some(&cef_event), dx, dy);
+        true
+    }
+
+    #[cfg(target_os = "linux")]
+    fn stop_fling(&mut self) {
+        self.fling.stop();
+        self.fling_task = None;
     }
 
     fn send_key_down(&mut self, event: &KeyDownEvent, _window: &Window, _cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        self.stop_fling();
         let keystroke = event.keystroke.clone();
         input_trace(format_args!(
             "key down key={:?} char={:?} modifiers={:?}",
@@ -1611,6 +1867,22 @@ impl Webview {
 const VEIL_LONGEST: std::time::Duration = std::time::Duration::from_millis(1500);
 pub(crate) const VEIL_FOR_PAINT: std::time::Duration = std::time::Duration::from_millis(700);
 pub(crate) const VEIL_NO_SCRIPT: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// The zoom level that makes a page the size of the window in pixels when
+/// the view is `view_scale` times bigger than the window is in DIPs.
+pub(crate) fn zoom_base(view_scale: f32) -> f64 {
+    (view_scale.max(1.) as f64).ln() / ZOOM_STEP.ln()
+}
+
+/// Where a page's zoom goes when its view's scale changes: the level it had,
+/// shifted by the difference in the bases. A level that already is the new
+/// scale's base needs no move: a window made while gpui still reported another
+/// scale may have been settled for this one (see `settle_zoom`), and adding
+/// the difference would zoom the page a whole scale too far.
+pub(crate) fn zoom_after_scale_change(level: f64, before: f32, now: f32) -> Option<f64> {
+    let base = zoom_base(now);
+    ((level - base).abs() >= f64::EPSILON).then_some(base + level - zoom_base(before))
+}
 
 /// Chromium's zoom levels are powers of this: level 1 is 120%.
 const ZOOM_STEP: f64 = 1.2;
@@ -1698,7 +1970,11 @@ impl Render for Webview {
                 cx.listener(|this, event: &MouseUpEvent, _, _| this.send_mouse_up(event)),
             )
             .on_scroll_wheel(
-                cx.listener(|this, event: &ScrollWheelEvent, _, _| this.send_scroll(event)),
+                cx.listener(|this, event: &ScrollWheelEvent, _, _cx| {
+                    #[cfg(target_os = "linux")]
+                    this.follow_touchpad(event, _cx);
+                    this.send_scroll(event);
+                }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.send_key_down(event, window, cx)
@@ -1751,7 +2027,7 @@ impl WebviewSurface {
         // Only the top-left corner is sure to line up with the view's corner.
         let radius = self.corner_radius;
         match frame {
-            Frame::Accelerated(buffer) => surface(buffer.clone())
+            Frame::Accelerated(buffer) => accelerated_element(buffer)
                 .object_fit(ObjectFit::Fill)
                 .w(width)
                 .h(height)
@@ -1803,7 +2079,7 @@ impl WebviewSurface {
 /// Draws one CEF layer, whichever way its frame arrived.
 fn frame_element(frame: &Frame, corner_radius: Pixels) -> AnyElement {
     match frame {
-        Frame::Accelerated(buffer) => surface(buffer.clone())
+        Frame::Accelerated(buffer) => accelerated_element(buffer)
             .object_fit(ObjectFit::Fill)
             .size_full()
             .rounded(corner_radius)
@@ -1951,6 +2227,7 @@ fn cef_cookie(spec: &crate::CookieSpec) -> cef::Cookie {
 
 /// Where CEF's loader will look for the framework binary, if it is there:
 /// `Contents/Frameworks` beside the executable's `Contents/MacOS`.
+#[cfg(target_os = "macos")]
 fn framework_binary(exe: &std::path::Path) -> Option<std::path::PathBuf> {
     let binary = exe
         .parent()?
@@ -1958,10 +2235,41 @@ fn framework_binary(exe: &std::path::Path) -> Option<std::path::PathBuf> {
     binary.exists().then_some(binary)
 }
 
+/// Where `libcef.so` sits: beside the executable, as the Linux bundle has it.
+#[cfg(target_os = "linux")]
+fn framework_binary(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let binary = exe.parent()?.join("libcef.so");
+    binary.exists().then_some(binary)
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
     use super::framework_binary;
 
+    #[test]
+    fn a_page_settled_for_its_scale_is_not_zoomed_again() {
+        use super::{zoom_after_scale_change, zoom_base};
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+
+        // The page was settled for scale 2 before its view was laid out
+        // there, so the change asks for a zoom it already has.
+        assert_eq!(zoom_after_scale_change(zoom_base(2.), 1., 2.), None);
+
+        // A page still at the old scale's base moves to the new one.
+        assert!(close(
+            zoom_after_scale_change(zoom_base(1.), 1., 2.).unwrap(),
+            zoom_base(2.)
+        ));
+
+        // A page the user zoomed keeps that zoom across the change.
+        assert!(close(
+            zoom_after_scale_change(zoom_base(2.) - 1., 2., 4.).unwrap(),
+            zoom_base(4.) - 1.
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_framework_is_found_only_where_the_bundle_keeps_it() {
         let root = std::env::temp_dir().join(format!("gpui-cef-framework-{}", std::process::id()));
