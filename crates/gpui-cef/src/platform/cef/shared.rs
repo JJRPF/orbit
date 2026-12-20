@@ -60,7 +60,10 @@ pub(crate) enum Frame {
 #[derive(Default)]
 struct FrameSlot {
     frame: RefCell<Option<Frame>>,
-    stale_cpu: RefCell<Option<Arc<RenderImage>>>,
+    /// Every outgoing CPU frame not yet released from gpui's atlas. A list:
+    /// several frames can arrive between two pump ticks, and each one drawn
+    /// holds a full-window texture in gpui until it is dropped (GH-29).
+    stale_cpu: RefCell<Vec<Arc<RenderImage>>>,
 }
 
 impl FrameSlot {
@@ -68,18 +71,18 @@ impl FrameSlot {
         // If the outgoing frame was a CPU one, it has to be dropped from gpui's
         // texture cache, so remember it.
         if let Some(Frame::Cpu(old)) = self.frame.replace(Some(frame)) {
-            *self.stale_cpu.borrow_mut() = Some(old);
+            self.stale_cpu.borrow_mut().push(old);
         }
     }
 
     fn clear(&self) {
         if let Some(Frame::Cpu(old)) = self.frame.replace(None) {
-            *self.stale_cpu.borrow_mut() = Some(old);
+            self.stale_cpu.borrow_mut().push(old);
         }
     }
 
-    fn take_stale(&self) -> Option<Arc<RenderImage>> {
-        self.stale_cpu.borrow_mut().take()
+    fn take_stale(&self) -> Vec<Arc<RenderImage>> {
+        std::mem::take(&mut *self.stale_cpu.borrow_mut())
     }
 }
 
@@ -633,10 +636,9 @@ impl Shared {
 
     /// Takes the stale frames that gpui should release from its texture cache.
     pub(crate) fn take_stale_cpu_frames(&self) -> Vec<Arc<RenderImage>> {
-        [self.view.take_stale(), self.popup.take_stale()]
-            .into_iter()
-            .flatten()
-            .collect()
+        let mut stale = self.view.take_stale();
+        stale.extend(self.popup.take_stale());
+        stale
     }
 
     pub(crate) fn take_dirty(&self) -> bool {
@@ -1303,6 +1305,22 @@ mod tests {
         assert_eq!(stale.len(), 1);
         assert!(Arc::ptr_eq(&stale[0], &first));
         assert!(shared.take_stale_cpu_frames().is_empty());
+    }
+
+    #[test]
+    fn frames_replaced_between_ticks_are_all_handed_back() {
+        let shared = Shared::new("about:blank".into());
+        let frames: Vec<_> = (0..4).map(|_| cpu_frame(2, 2)).collect();
+        for frame in &frames {
+            shared.put_frame(Frame::Cpu(frame.clone()));
+        }
+        // Three were replaced before the pump ran: none may be forgotten, or
+        // its texture stays in gpui's atlas for good.
+        let stale = shared.take_stale_cpu_frames();
+        assert_eq!(stale.len(), 3);
+        for (stale, frame) in stale.iter().zip(&frames) {
+            assert!(Arc::ptr_eq(stale, frame));
+        }
     }
 
     #[test]
