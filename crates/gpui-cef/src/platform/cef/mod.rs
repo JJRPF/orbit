@@ -20,6 +20,8 @@ pub mod devtools_pipe;
 mod handlers;
 #[cfg(target_os = "linux")]
 mod fling;
+#[cfg(target_os = "linux")]
+mod wheel;
 mod ime;
 mod input;
 mod media;
@@ -768,6 +770,9 @@ pub struct Webview {
     fling: fling::Fling,
     #[cfg(target_os = "linux")]
     fling_task: Option<gpui::Task<()>>,
+    /// What a wheel's rounding to whole pixels left over.
+    #[cfg(target_os = "linux")]
+    wheel_remainder: std::cell::RefCell<wheel::Remainder>,
 }
 
 impl Webview {
@@ -1085,6 +1090,8 @@ impl Webview {
             fling: fling::Fling::default(),
             #[cfg(target_os = "linux")]
             fling_task: None,
+            #[cfg(target_os = "linux")]
+            wheel_remainder: Default::default(),
         }
     }
 
@@ -1728,13 +1735,35 @@ impl Webview {
             self.shared.view_scale(),
             flags,
         );
-        let (dx, dy) = match event.delta {
-            ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
-            ScrollDelta::Lines(delta) => (delta.x * LINE_HEIGHT, delta.y * LINE_HEIGHT),
-        };
-        let (dx, dy) = (dx.round() as i32, dy.round() as i32);
-        // The fingers going down and lifting come as scrolls that go nowhere.
+        // Linux hands Chromium a view as big as the window is in device
+        // pixels (see `view_scale`), and takes its wheel deltas in those
+        // pixels. A touchpad's come in DIPs, so at scale 2 they moved the
+        // page half as far as they should. A wheel's lines are left as they
+        // are: that distance is tuned by hand.
         #[cfg(target_os = "linux")]
+        let (dx, dy) = {
+            let scale = self.shared.view_scale();
+            let (dx, dy) = match event.delta {
+                ScrollDelta::Pixels(delta) => {
+                    (f32::from(delta.x) * scale, f32::from(delta.y) * scale)
+                }
+                ScrollDelta::Lines(delta) => (delta.x * LINE_HEIGHT, delta.y * LINE_HEIGHT),
+            };
+            // The fingers going down and lifting come as scrolls that go
+            // nowhere.
+            if dx == 0. && dy == 0. {
+                return;
+            }
+            self.wheel_remainder.borrow_mut().take(dx, dy)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let (dx, dy) = {
+            let (dx, dy) = match event.delta {
+                ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
+                ScrollDelta::Lines(delta) => (delta.x * LINE_HEIGHT, delta.y * LINE_HEIGHT),
+            };
+            (dx.round() as i32, dy.round() as i32)
+        };
         if dx == 0 && dy == 0 {
             return;
         }
@@ -1753,7 +1782,13 @@ impl Webview {
                 return;
             }
         };
-        let (dx, dy) = (f32::from(delta.x) as f64, f32::from(delta.y) as f64);
+        // In view pixels, like what `send_scroll` sends: the glide is
+        // measured and carried on in them.
+        let scale = self.shared.view_scale() as f64;
+        let (dx, dy) = (
+            f32::from(delta.x) as f64 * scale,
+            f32::from(delta.y) as f64 * scale,
+        );
         match event.touch_phase {
             TouchPhase::Started => {
                 self.stop_fling();
