@@ -24,6 +24,12 @@
 # they lift (wl_pointer.axis_stop). gpui sent every one as Moved, so nothing
 # could tell a scroll had ended: the page's fling and the sidebar's swipe
 # between spaces need to.
+#
+# patches/gpui-portal-color-scheme.patch makes the Linux light/dark setting
+# reliable: it retries the settings portal if it is not up yet when the app
+# starts (gpui gave up after one try and stayed light), and falls back to
+# GTK's color-scheme, and follows its changes, where the portal has no
+# preference.
 set -euo pipefail
 
 ZED_REV=ef075910c99ce2c8fd07da4174e7c3bb71513f35
@@ -42,4 +48,5 @@ git -C "$DEST" apply "$ROOT/patches/gpui-bgra-surfaces.patch"
 git -C "$DEST" apply "$ROOT/patches/gpui-ztracing-stub.patch"
 git -C "$DEST" apply "$ROOT/patches/gpui-bare-popups.patch"
 git -C "$DEST" apply "$ROOT/patches/gpui-touchpad-scroll-phases.patch"
+git -C "$DEST" apply "$ROOT/patches/gpui-portal-color-scheme.patch"
 echo "vendor/zed ready at $ZED_REV with the gpui patches applied"
