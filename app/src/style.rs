@@ -106,6 +106,7 @@ pub fn set_appearance(appearance: WindowAppearance) -> bool {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         ),
     };
+    eprintln!("DBG set_appearance {:?} -> dark={}", appearance, dark);
     DARK_MODE.swap(dark, Ordering::Relaxed) != dark
 }
 
